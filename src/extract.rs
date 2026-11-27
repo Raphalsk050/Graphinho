@@ -14,7 +14,11 @@ const SIG_CAP: usize = 220;
 const DOC_CAP: usize = 320;
 
 const NAME_FIELDS: [&str; 5] = ["name", "field", "property", "attribute", "method"];
-const OBJ_FIELDS: [&str; 10] = [
+#[path = "extract_more.rs"]
+mod more;
+
+const OBJ_FIELDS: [&str; 11] = [
+    "table",
     "object",
     "value",
     "operand",
@@ -116,7 +120,7 @@ pub fn type_from_text(text: &str) -> String {
 }
 
 thread_local! {
-    static PARSERS: RefCell<Vec<Option<Parser>>> = RefCell::new((0..12).map(|_| None).collect());
+    static PARSERS: RefCell<Vec<Option<Parser>>> = RefCell::new((0..LANG_COUNT).map(|_| None).collect());
 }
 
 pub fn extract(path: &str, lang: Lang, src: &str) -> (FileFacts, u32) {
@@ -146,6 +150,7 @@ pub fn extract(path: &str, lang: Lang, src: &str) -> (FileFacts, u32) {
         file_test,
         seen_use: FxHashSet::default(),
         env: Vec::new(),
+        inline_sig: usize::MAX,
     };
     ex.out.symbols.push(SymDef {
         name: s(file_name),
@@ -168,7 +173,7 @@ pub fn extract(path: &str, lang: Lang, src: &str) -> (FileFacts, u32) {
     (ex.out, lines)
 }
 
-struct Extractor<'a> {
+pub(crate) struct Extractor<'a> {
     src: &'a str,
     lang: Lang,
     roles: &'static [Role],
@@ -179,6 +184,8 @@ struct Extractor<'a> {
     skip: usize,
     file_test: bool,
     seen_use: FxHashSet<(u32, u64)>,
+    /// Dart: the signature node already consumed by its enclosing declaration.
+    inline_sig: usize,
     /// Known types of names in scope: `(name, type)`, innermost last.
     env: Vec<(String, String)>,
 }
@@ -189,7 +196,7 @@ fn is_ident_start(t: &str) -> bool {
         .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | '$' | '~' | '@'))
 }
 
-fn collapse(text: &str, cap: usize) -> String {
+pub(crate) fn collapse(text: &str, cap: usize) -> String {
     let mut out = String::with_capacity(text.len().min(cap + 4));
     let mut space = false;
     for ch in text.chars() {
@@ -210,7 +217,7 @@ fn collapse(text: &str, cap: usize) -> String {
     out
 }
 
-fn unquote(t: &str) -> &str {
+pub(crate) fn unquote(t: &str) -> &str {
     let t = t.trim();
     let t = t
         .trim_start_matches(|c| matches!(c, 'r' | 'b' | 'f' | 'u' | 'R' | 'B' | 'F' | 'U'))
@@ -245,7 +252,10 @@ fn clean_doc(raw: &[&str]) -> String {
     'outer: for block in raw {
         for line in block.lines() {
             let mut l = line.trim();
-            for p in ["///", "//!", "//", "/**", "/*!", "/*", "#!", "#", "--"] {
+            if l.starts_with("#!") {
+                continue; // shebang
+            }
+            for p in ["///", "//!", "//", "/**", "/*!", "/*", "#", "---", "--"] {
                 if let Some(rest) = l.strip_prefix(p) {
                     l = rest;
                     break;
@@ -522,7 +532,12 @@ impl<'a> Extractor<'a> {
                     .map(|(nm, _)| self.text(nm).to_string())
                     .unwrap_or_default()
             }
-            Role::Call | Role::Sp(Sp::JsCall) | Role::Sp(Sp::RubyCall) => {
+            Role::Call
+            | Role::Sp(Sp::JsCall)
+            | Role::Sp(Sp::RubyCall)
+            | Role::Sp(Sp::ScalaCall)
+            | Role::Sp(Sp::DartCall)
+            | Role::Sp(Sp::LuaCall) => {
                 let f = v.child_by_field_name("function").unwrap_or(v);
                 let Some((nm, qual)) = self.callee(f) else {
                     return String::new();
@@ -606,7 +621,13 @@ impl<'a> Extractor<'a> {
         // `make().run()`: the receiver is whatever the call returns.
         if matches!(
             self.role(n),
-            Role::Call | Role::New | Role::Sp(Sp::JsCall) | Role::Sp(Sp::RubyCall)
+            Role::Call
+                | Role::New
+                | Role::Sp(Sp::JsCall)
+                | Role::Sp(Sp::RubyCall)
+                | Role::Sp(Sp::ScalaCall)
+                | Role::Sp(Sp::DartCall)
+                | Role::Sp(Sp::LuaCall)
         ) {
             let ty = self.type_of_value(n);
             if !ty.is_empty() {
@@ -627,6 +648,33 @@ impl<'a> Extractor<'a> {
         for _ in 0..6 {
             if n.child_count() == 0 {
                 return (n.is_named() && is_ident_start(self.text(n))).then_some((n, EMPTY));
+            }
+            // Kotlin and Swift: `object.name` and calls carry no usable field names.
+            if matches!(self.lang, Lang::Kotlin | Lang::Swift) {
+                match n.kind() {
+                    "navigation_expression" => {
+                        let obj = n
+                            .child_by_field_name("target")
+                            .or_else(|| n.named_child(0))?;
+                        let last = n.named_child(n.named_child_count().checked_sub(1)? as u32)?;
+                        let mut nm = n.child_by_field_name("suffix").unwrap_or(last);
+                        if nm.child_count() > 0 {
+                            nm = nm
+                                .child_by_field_name("suffix")
+                                .or_else(|| nm.named_child(0))?;
+                        }
+                        if nm.id() == obj.id() || nm.child_count() > 0 {
+                            return Option::None;
+                        }
+                        let qual = self.qual_text(obj);
+                        return is_ident_start(self.text(nm)).then_some((nm, qual));
+                    }
+                    "call_expression" | "constructor_invocation" => {
+                        n = n.named_child(0)?;
+                        continue;
+                    }
+                    _ => {}
+                }
             }
             for f in NAME_FIELDS {
                 if let Some(nm) = n.child_by_field_name(f) {
@@ -768,7 +816,11 @@ impl<'a> Extractor<'a> {
             Option::None => match n
                 .child_by_field_name("body")
                 .or_else(|| n.child_by_field_name("accessors"))
-            {
+                .or_else(|| {
+                    let mut c = n.walk();
+                    n.named_children(&mut c)
+                        .find(|ch| ch.kind().ends_with("_body") || ch.kind() == "block")
+                }) {
                 Some(b) => {
                     has_body = true;
                     b.start_byte()
@@ -809,7 +861,13 @@ impl<'a> Extractor<'a> {
         while let Some(p) = anchor.parent() {
             if matches!(
                 p.kind(),
-                "export_statement" | "decorated_definition" | "template_declaration"
+                "export_statement"
+                    | "decorated_definition"
+                    | "template_declaration"
+                    | "member_declaration"
+                    | "method_signature"
+                    | "declaration"
+                    | "variable_declaration"
             ) {
                 anchor = p;
             } else {
@@ -909,7 +967,13 @@ impl<'a> Extractor<'a> {
                 .take(4)
                 .any(|w| w == "private" || w == "protected"),
             Lang::C | Lang::Cpp => !sig.starts_with("static"),
-            Lang::Ruby => true,
+            Lang::Ruby | Lang::Bash => true,
+            Lang::Kotlin | Lang::Swift | Lang::Scala => !sig
+                .split_whitespace()
+                .take(6)
+                .any(|w| matches!(w, "private" | "fileprivate" | "protected")),
+            Lang::Dart => !name.starts_with('_'),
+            Lang::Lua => !sig.starts_with("local"),
         }
     }
 
@@ -941,7 +1005,8 @@ impl<'a> Extractor<'a> {
                         .iter()
                         .any(|p| name.starts_with(p))
             }
-            Lang::Java | Lang::CSharp => [
+            Lang::Swift => kind.is_callable() && name.starts_with("test") && self.cur != 0,
+            Lang::Java | Lang::CSharp | Lang::Kotlin => [
                 "@Test",
                 "@ParameterizedTest",
                 "@RepeatedTest",
@@ -957,7 +1022,17 @@ impl<'a> Extractor<'a> {
             f |= flags::TEST;
         }
         let parent = if self.cur == 0 { NONE } else { self.cur };
-        let ty_node = if kind.is_callable() {
+        let ty_node = if kind.is_callable() && self.lang == Lang::Kotlin {
+            // The return type is the last type that is a direct child.
+            let mut c = n.walk();
+            n.named_children(&mut c)
+                .filter(|ch| matches!(ch.kind(), "user_type" | "nullable_type"))
+                .last()
+        } else if kind.is_callable() && self.lang == Lang::Swift {
+            let mut c = n.walk();
+            n.children_by_field_name("name", &mut c)
+                .find(|ch| ch.kind() != "simple_identifier")
+        } else if kind.is_callable() {
             n.child_by_field_name("return_type")
                 .or_else(|| n.child_by_field_name("result"))
                 .or_else(|| n.child_by_field_name("returns"))
@@ -1267,6 +1342,7 @@ impl<'a> Extractor<'a> {
                 }
                 self.children(n);
             }
+            other => self.special_more(n, other),
         }
     }
 

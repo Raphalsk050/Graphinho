@@ -70,6 +70,37 @@ pub enum Sp {
     PhpConst,
     PhpUse,
     PhpScoped,
+    KtClass,
+    KtParam,
+    KtCtor,
+    KtProperty,
+    KtEnumEntry,
+    KtTypeAlias,
+    KtImport,
+    KtUserType,
+    SwiftClass,
+    SwiftInit,
+    SwiftProperty,
+    SwiftEnumEntry,
+    SwiftImport,
+    SwiftParam,
+    ScalaVal,
+    ScalaClassParam,
+    ScalaImport,
+    ScalaCall,
+    DartFunc,
+    DartSig,
+    DartVar,
+    DartParam,
+    DartImport,
+    DartCall,
+    DartExtension,
+    DartTypedef,
+    LuaFunc,
+    LuaAssign,
+    LuaCall,
+    BashCommand,
+    BashVar,
 }
 
 pub struct LangTable {
@@ -323,6 +354,121 @@ const PHP: &[(&str, Role)] = &[
     ("comment", Comment),
 ];
 
+const KOTLIN: &[(&str, Role)] = &[
+    ("class_declaration", Sp(Sp::KtClass)),
+    ("object_declaration", Def(K::Class)),
+    ("function_declaration", Def(K::Function)),
+    ("secondary_constructor", Sp(Sp::KtCtor)),
+    ("property_declaration", Sp(Sp::KtProperty)),
+    ("class_parameter", Sp(Sp::KtParam)),
+    ("parameter", Sp(Sp::KtParam)),
+    ("enum_entry", Sp(Sp::KtEnumEntry)),
+    ("type_alias", Sp(Sp::KtTypeAlias)),
+    ("import", Sp(Sp::KtImport)),
+    ("delegation_specifiers", Heritage(RefKind::Extends)),
+    ("call_expression", Call),
+    ("navigation_expression", Member),
+    ("user_type", Sp(Sp::KtUserType)),
+    ("identifier", Ident),
+    ("package_header", Skip),
+    ("line_comment", Comment),
+    ("block_comment", Comment),
+];
+
+const SWIFT: &[(&str, Role)] = &[
+    ("class_declaration", Sp(Sp::SwiftClass)),
+    ("protocol_declaration", Def(K::Interface)),
+    ("function_declaration", Def(K::Function)),
+    ("protocol_function_declaration", Def(K::Method)),
+    ("init_declaration", Sp(Sp::SwiftInit)),
+    ("property_declaration", Sp(Sp::SwiftProperty)),
+    ("protocol_property_declaration", Sp(Sp::SwiftProperty)),
+    ("enum_entry", Sp(Sp::SwiftEnumEntry)),
+    ("typealias_declaration", Def(K::TypeAlias)),
+    ("import_declaration", Sp(Sp::SwiftImport)),
+    ("inheritance_specifier", Heritage(RefKind::Extends)),
+    ("parameter", Sp(Sp::SwiftParam)),
+    ("call_expression", Call),
+    ("navigation_expression", Member),
+    ("type_identifier", TypeIdent),
+    ("simple_identifier", Ident),
+    ("comment", Comment),
+    ("multiline_comment", Comment),
+];
+
+const SCALA: &[(&str, Role)] = &[
+    ("class_definition", Def(K::Class)),
+    ("object_definition", Def(K::Class)),
+    ("trait_definition", Def(K::Trait)),
+    ("enum_definition", Def(K::Enum)),
+    ("function_definition", Def(K::Function)),
+    ("function_declaration", Def(K::Function)),
+    ("type_definition", Def(K::TypeAlias)),
+    ("val_definition", Sp(Sp::ScalaVal)),
+    ("var_definition", Sp(Sp::ScalaVal)),
+    ("val_declaration", Sp(Sp::ScalaVal)),
+    ("var_declaration", Sp(Sp::ScalaVal)),
+    ("class_parameter", Sp(Sp::ScalaClassParam)),
+    ("parameter", Bind),
+    ("extends_clause", Heritage(RefKind::Extends)),
+    ("import_declaration", Sp(Sp::ScalaImport)),
+    ("call_expression", Sp(Sp::ScalaCall)),
+    ("instance_expression", New),
+    ("field_expression", Member),
+    ("type_identifier", TypeIdent),
+    ("identifier", Ident),
+    ("package_clause", Skip),
+    ("comment", Comment),
+    ("block_comment", Comment),
+];
+
+const DART: &[(&str, Role)] = &[
+    ("class_declaration", Def(K::Class)),
+    ("mixin_declaration", Def(K::Trait)),
+    ("enum_declaration", Def(K::Enum)),
+    ("enum_entry", Def(K::Variant)),
+    ("extension_declaration", Sp(Sp::DartExtension)),
+    ("type_alias", Sp(Sp::DartTypedef)),
+    ("function_declaration", Sp(Sp::DartFunc)),
+    ("method_declaration", Sp(Sp::DartFunc)),
+    ("function_signature", Sp(Sp::DartSig)),
+    ("getter_signature", Sp(Sp::DartSig)),
+    ("setter_signature", Sp(Sp::DartSig)),
+    ("constructor_signature", Sp(Sp::DartSig)),
+    ("factory_constructor_signature", Sp(Sp::DartSig)),
+    ("initialized_identifier", Sp(Sp::DartVar)),
+    ("static_final_declaration", Sp(Sp::DartVar)),
+    ("initialized_variable_declaration", Sp(Sp::DartVar)),
+    ("local_function_declaration", Sp(Sp::DartFunc)),
+    ("new_expression", New),
+    ("const_object_expression", New),
+    ("formal_parameter", Sp(Sp::DartParam)),
+    ("import_specification", Sp(Sp::DartImport)),
+    ("call_expression", Sp(Sp::DartCall)),
+    ("member_expression", Member),
+    ("type_identifier", TypeIdent),
+    ("identifier", Ident),
+    ("comment", Comment),
+    ("documentation_comment", Comment),
+];
+
+const LUA: &[(&str, Role)] = &[
+    ("function_declaration", Sp(Sp::LuaFunc)),
+    ("assignment_statement", Sp(Sp::LuaAssign)),
+    ("function_call", Sp(Sp::LuaCall)),
+    ("dot_index_expression", Member),
+    ("identifier", Ident),
+    ("comment", Comment),
+];
+
+const BASH: &[(&str, Role)] = &[
+    ("function_definition", Def(K::Function)),
+    ("command", Sp(Sp::BashCommand)),
+    ("variable_assignment", Sp(Sp::BashVar)),
+    ("variable_name", Ident),
+    ("comment", Comment),
+];
+
 fn specs(lang: Lang) -> Vec<&'static [(&'static str, Role)]> {
     match lang {
         Lang::Rust => vec![RUST],
@@ -336,6 +482,12 @@ fn specs(lang: Lang) -> Vec<&'static [(&'static str, Role)]> {
         Lang::CSharp => vec![CSHARP],
         Lang::Ruby => vec![RUBY],
         Lang::Php => vec![PHP],
+        Lang::Kotlin => vec![KOTLIN],
+        Lang::Swift => vec![SWIFT],
+        Lang::Scala => vec![SCALA],
+        Lang::Dart => vec![DART],
+        Lang::Lua => vec![LUA],
+        Lang::Bash => vec![BASH],
     }
 }
 
@@ -353,6 +505,12 @@ fn grammar(lang: Lang) -> Language {
         Lang::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
         Lang::Ruby => tree_sitter_ruby::LANGUAGE.into(),
         Lang::Php => tree_sitter_php::LANGUAGE_PHP.into(),
+        Lang::Kotlin => tree_sitter_kotlin_ng::LANGUAGE.into(),
+        Lang::Swift => tree_sitter_swift::LANGUAGE.into(),
+        Lang::Scala => tree_sitter_scala::LANGUAGE.into(),
+        Lang::Dart => tree_sitter_dart::LANGUAGE.into(),
+        Lang::Lua => tree_sitter_lua::LANGUAGE.into(),
+        Lang::Bash => tree_sitter_bash::LANGUAGE.into(),
     }
 }
 
@@ -392,7 +550,8 @@ fn build(lang: Lang) -> LangTable {
 }
 
 pub fn table(lang: Lang) -> &'static LangTable {
-    static TABLES: [OnceLock<LangTable>; 12] = [const { OnceLock::new() }; 12];
+    static TABLES: [OnceLock<LangTable>; crate::model::LANG_COUNT] =
+        [const { OnceLock::new() }; crate::model::LANG_COUNT];
     TABLES[lang as usize].get_or_init(|| build(lang))
 }
 

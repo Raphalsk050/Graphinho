@@ -32,12 +32,12 @@ impl Default for Opts {
 
 // ------------------------------------------------------------------ helpers
 
-fn is_test(idx: &Index, id: u32) -> bool {
+pub(crate) fn is_test(idx: &Index, id: u32) -> bool {
     idx.sym(id).flags & flags::TEST != 0
 }
 
 /// A test entry point: something a test runner would execute.
-fn is_test_case(idx: &Index, id: u32) -> bool {
+pub(crate) fn is_test_case(idx: &Index, id: u32) -> bool {
     let sy = idx.sym(id);
     sy.flags & flags::TEST != 0 && (sy.kind.is_callable() || sy.kind == SymKind::Test)
 }
@@ -283,7 +283,7 @@ impl Sources {
         })
     }
 
-    fn line(&mut self, idx: &Index, f: u32, line: u32) -> String {
+    pub(crate) fn line(&mut self, idx: &Index, f: u32, line: u32) -> String {
         let l = self
             .lines(idx, f)
             .get(line.saturating_sub(1) as usize)
@@ -298,7 +298,7 @@ impl Sources {
 }
 
 /// The type a symbol belongs to, following Rust impls back to the type.
-fn members(idx: &Index, id: u32) -> Vec<u32> {
+pub(crate) fn members(idx: &Index, id: u32) -> Vec<u32> {
     let sy = idx.sym(id);
     let mut out = idx.children(id);
     if sy.kind.is_type() && sy.kind != SymKind::Impl {
@@ -508,7 +508,7 @@ fn owner_type(idx: &Index, id: u32) -> Option<u32> {
 }
 
 /// Methods in base types that `id` overrides or implements.
-fn overridden(idx: &Index, id: u32) -> Vec<u32> {
+pub(crate) fn overridden(idx: &Index, id: u32) -> Vec<u32> {
     let sy = idx.sym(id);
     if !sy.kind.is_callable() {
         return Vec::new();
@@ -524,13 +524,25 @@ fn overridden(idx: &Index, id: u32) -> Vec<u32> {
                 if !matches!(e.kind, RefKind::Extends | RefKind::Implements) || !seen.insert(e.to) {
                     continue;
                 }
-                for m in members(idx, e.to) {
-                    let ms = idx.sym(m);
-                    if ms.name == sy.name && ms.kind.is_callable() && m != id {
-                        out.push(m);
-                    }
+                // A base named through a typedef stands for the type behind it.
+                let mut bases = vec![e.to];
+                if idx.sym(e.to).kind == SymKind::TypeAlias {
+                    bases.extend(
+                        idx.out(e.to)
+                            .iter()
+                            .filter(|x| x.kind == RefKind::Type && seen.insert(x.to))
+                            .map(|x| x.to),
+                    );
                 }
-                next.push(e.to);
+                for base in bases {
+                    for m in members(idx, base) {
+                        let ms = idx.sym(m);
+                        if ms.name == sy.name && ms.kind.is_callable() && m != id {
+                            out.push(m);
+                        }
+                    }
+                    next.push(base);
+                }
             }
         }
         owners = next;
@@ -542,7 +554,7 @@ fn overridden(idx: &Index, id: u32) -> Vec<u32> {
 }
 
 /// Methods in subtypes that override or implement `id`.
-fn overriders(idx: &Index, id: u32) -> Vec<u32> {
+pub(crate) fn overriders(idx: &Index, id: u32) -> Vec<u32> {
     let sy = idx.sym(id);
     if !sy.kind.is_callable() {
         return Vec::new();
@@ -558,6 +570,12 @@ fn overriders(idx: &Index, id: u32) -> Vec<u32> {
         let mut next = Vec::new();
         for t in types {
             for e in idx.inc(t) {
+                // Subtypes may inherit through a typedef of this type.
+                let alias = e.kind == RefKind::Type && idx.sym(e.from).kind == SymKind::TypeAlias;
+                if alias && seen.insert(e.from) {
+                    next.push(e.from);
+                    continue;
+                }
                 if !matches!(e.kind, RefKind::Extends | RefKind::Implements) || !seen.insert(e.from)
                 {
                     continue;
@@ -582,7 +600,7 @@ fn overriders(idx: &Index, id: u32) -> Vec<u32> {
     out
 }
 
-fn is_call(k: RefKind) -> bool {
+pub(crate) fn is_call(k: RefKind) -> bool {
     matches!(
         k,
         RefKind::Call | RefKind::New | RefKind::Macro | RefKind::Decorator
@@ -590,7 +608,7 @@ fn is_call(k: RefKind) -> bool {
 }
 
 /// Symbols that depend on `id`, together with ids that stand for the same thing.
-fn targets_of(idx: &Index, id: u32) -> Vec<u32> {
+pub(crate) fn targets_of(idx: &Index, id: u32) -> Vec<u32> {
     let sy = idx.sym(id);
     let mut v = vec![id];
     if sy.kind == SymKind::File {
@@ -1146,7 +1164,7 @@ pub fn deps(idx: &Index, path: &str, reverse: bool, o: &Opts) -> String {
 }
 
 /// Reverse reachability: (symbol, distance) for everything that depends on `roots`.
-fn dependents(idx: &Index, roots: &[u32], depth: usize) -> Vec<(u32, usize)> {
+pub(crate) fn dependents(idx: &Index, roots: &[u32], depth: usize) -> Vec<(u32, usize)> {
     let mut dist: FxHashMap<u32, usize> = FxHashMap::default();
     let mut q = VecDeque::new();
     for &r in roots {

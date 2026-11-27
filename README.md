@@ -70,6 +70,9 @@ graphinho path handler Database::query  # shortest dependency chain
 Selectors accept `name`, `Type::name`, `Type.name`, a file path, `path:line` or
 `path:name`. Ambiguous names print the candidates as `path:line`.
 
+Add `--json` to any query for structured output. `--index-dir <dir>` keeps the index
+outside the repository, for read-only checkouts.
+
 ### Example
 
 ```
@@ -120,7 +123,8 @@ the CLI gives. The page follows changes on disk.
 
 ## Languages
 
-Rust, Python, JavaScript, TypeScript/TSX, Go, Java, C, C++, C#, Ruby, PHP.
+Rust, Python, JavaScript, TypeScript/TSX, Go, Java, Kotlin, Scala, Swift, C, C++, C#,
+Ruby, PHP, Dart, Lua and Bash.
 
 ## How it works
 

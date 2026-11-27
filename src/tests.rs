@@ -96,6 +96,39 @@ fn every_language_yields_its_symbols() {
         ("Ctl.php", "mailer", Field),
         ("util.js", "Queue", Class),
         ("util.js", "add", Function),
+        ("Store.kt", "Store", Class),
+        ("Store.kt", "Closeable", Interface),
+        ("Store.kt", "add", Method),
+        ("Store.kt", "repo", Field),
+        ("Store.kt", "LIMIT", Constant),
+        ("Store.kt", "FAST", Variant),
+        ("Store.kt", "constructor", Constructor),
+        ("Store.kt", "validate", Function),
+        ("Player.swift", "Drawable", Interface),
+        ("Player.swift", "Player", Class),
+        ("Player.swift", "Player", Impl),
+        ("Player.swift", "Point", Struct),
+        ("Player.swift", "init", Constructor),
+        ("Player.swift", "custom", Variant),
+        ("Player.swift", "engine", Field),
+        ("Player.swift", "helper", Function),
+        ("Service.scala", "Service", Class),
+        ("Service.scala", "Logging", Trait),
+        ("Service.scala", "find", Method),
+        ("Service.scala", "cache", Field),
+        ("Service.scala", "finds user", Test),
+        ("cart.dart", "Cart", Class),
+        ("cart.dart", "Loggable", Trait),
+        ("cart.dart", "add", Method),
+        ("cart.dart", "_repo", Field),
+        ("cart.dart", "empty", Constructor),
+        ("cart.dart", "adds", Test),
+        ("queue.lua", "push", Method),
+        ("queue.lua", "new", Function),
+        ("queue.lua", "MAX", Constant),
+        ("queue.lua", "pushes", Test),
+        ("deploy.sh", "build", Function),
+        ("deploy.sh", "TARGET", Constant),
     ];
     for (file, name, kind) in cases {
         find(name, *kind, file);
@@ -227,6 +260,64 @@ fn only_changed_files_are_reparsed() {
     std::fs::remove_file(root.join("cart.rb")).unwrap();
     let (i, st) = Index::open(&root, false).unwrap();
     assert_eq!((st.parsed, st.removed), (0, 1));
-    assert!(i.named("Cart").is_empty());
+    assert!(i.named("Shop").is_empty());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn newer_languages_resolve_their_calls() {
+    let has = |callee: u32, caller: &str| {
+        let list = callers(callee);
+        assert!(list.iter().any(|c| c == caller), "{caller} not in {list:?}");
+    };
+    // Kotlin: bare call to a top-level function, and a method reached from a test
+    has(
+        find("validate", SymKind::Function, "Store.kt"),
+        "Store::add",
+    );
+    has(
+        find("add", SymKind::Method, "Store.kt"),
+        "StoreTest::addsItem",
+    );
+    // Swift: an extension calls a private method of the type it extends
+    has(
+        find("reset", SymKind::Method, "Player.swift"),
+        "Player::boost",
+    );
+    has(
+        find("helper", SymKind::Function, "Player.swift"),
+        "Player::draw",
+    );
+    // Scala: companion object method, and a test block
+    has(
+        find("wrap", SymKind::Method, "Service.scala"),
+        "Service::find",
+    );
+    has(
+        find("find", SymKind::Method, "Service.scala"),
+        "ServiceSpec::finds user",
+    );
+    // Dart: implicit this from an extension, and a top-level function
+    has(find("_reset", SymKind::Method, "cart.dart"), "Cart::boost");
+    has(
+        find("validate", SymKind::Function, "cart.dart"),
+        "Cart::add",
+    );
+    // Lua: `self:method()` and a local function
+    has(find("size", SymKind::Method, "queue.lua"), "Queue::push");
+    has(
+        find("validate", SymKind::Function, "queue.lua"),
+        "Queue::push",
+    );
+    has(find("push", SymKind::Method, "queue.lua"), "Queue::pushes");
+    // Bash: one function calling another
+    has(find("build", SymKind::Function, "deploy.sh"), "deploy");
+}
+
+#[test]
+fn extensions_fold_into_the_type() {
+    let i = idx();
+    let out = query::show(i, "Player.swift:Player", &Opts::default());
+    assert!(out.contains("func boost()"), "{out}");
+    assert!(out.contains("Drawable"), "{out}");
 }

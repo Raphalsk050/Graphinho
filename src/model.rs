@@ -24,9 +24,17 @@ pub enum Lang {
     CSharp,
     Ruby,
     Php,
+    Kotlin,
+    Swift,
+    Scala,
+    Dart,
+    Lua,
+    Bash,
 }
 
-pub const ALL_LANGS: [Lang; 12] = [
+pub const LANG_COUNT: usize = 18;
+
+pub const ALL_LANGS: [Lang; LANG_COUNT] = [
     Lang::Rust,
     Lang::Python,
     Lang::JavaScript,
@@ -39,6 +47,12 @@ pub const ALL_LANGS: [Lang; 12] = [
     Lang::CSharp,
     Lang::Ruby,
     Lang::Php,
+    Lang::Kotlin,
+    Lang::Swift,
+    Lang::Scala,
+    Lang::Dart,
+    Lang::Lua,
+    Lang::Bash,
 ];
 
 impl Lang {
@@ -56,6 +70,12 @@ impl Lang {
             Lang::CSharp => "csharp",
             Lang::Ruby => "ruby",
             Lang::Php => "php",
+            Lang::Kotlin => "kotlin",
+            Lang::Swift => "swift",
+            Lang::Scala => "scala",
+            Lang::Dart => "dart",
+            Lang::Lua => "lua",
+            Lang::Bash => "bash",
         }
     }
 
@@ -64,6 +84,7 @@ impl Lang {
         match self {
             Lang::JavaScript | Lang::TypeScript | Lang::Tsx => 100,
             Lang::C | Lang::Cpp => 101,
+            Lang::Java | Lang::Kotlin | Lang::Scala => 102,
             other => other as u8,
         }
     }
@@ -83,6 +104,12 @@ impl Lang {
             "cs" => Lang::CSharp,
             "rb" | "rake" => Lang::Ruby,
             "php" => Lang::Php,
+            "kt" | "kts" => Lang::Kotlin,
+            "swift" => Lang::Swift,
+            "scala" | "sc" => Lang::Scala,
+            "dart" => Lang::Dart,
+            "lua" => Lang::Lua,
+            "sh" | "bash" | "zsh" => Lang::Bash,
             _ => return None,
         })
     }

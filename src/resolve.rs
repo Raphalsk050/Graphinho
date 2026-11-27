@@ -292,20 +292,43 @@ const STD_METHODS: &[&str] = &[
 fn implicit_this(l: Lang) -> bool {
     matches!(
         l,
-        Lang::Java | Lang::CSharp | Lang::C | Lang::Cpp | Lang::Ruby | Lang::Php
+        Lang::Java
+            | Lang::CSharp
+            | Lang::C
+            | Lang::Cpp
+            | Lang::Ruby
+            | Lang::Php
+            | Lang::Kotlin
+            | Lang::Swift
+            | Lang::Scala
+            | Lang::Dart
     )
+}
+
+/// Languages where every file of a module sees the others without importing them.
+fn module_wide(l: Lang) -> bool {
+    matches!(l, Lang::Swift)
 }
 
 /// Languages where files in one directory share a namespace.
 fn dir_is_package(l: Lang) -> bool {
-    matches!(l, Lang::Go | Lang::Java | Lang::CSharp | Lang::Php)
+    matches!(
+        l,
+        Lang::Go | Lang::Java | Lang::CSharp | Lang::Php | Lang::Kotlin | Lang::Scala
+    )
 }
 
 /// Languages where a name is only visible if imported or in the same module.
 fn strict_scope(l: Lang) -> bool {
     matches!(
         l,
-        Lang::Rust | Lang::Python | Lang::JavaScript | Lang::TypeScript | Lang::Tsx | Lang::Go
+        Lang::Rust
+            | Lang::Python
+            | Lang::JavaScript
+            | Lang::TypeScript
+            | Lang::Tsx
+            | Lang::Go
+            | Lang::Dart
     )
 }
 
@@ -732,7 +755,7 @@ impl<'a> Ctx<'a> {
                     }
                 }
             }
-            Lang::Java => {
+            Lang::Java | Lang::Kotlin | Lang::Scala => {
                 let parts: Vec<&str> = module.split('.').filter(|p| !p.is_empty()).collect();
                 if imp.wildcard {
                     if let Some(d) = self.find_dir_suffix(&parts, f) {
@@ -747,6 +770,11 @@ impl<'a> Ctx<'a> {
                 if per_name.iter().all(|x| x.is_none()) && !imp.wildcard {
                     // Static import: the module itself is the class.
                     mods.extend(self.find_suffix(&parts, f, false));
+                    if mods.is_empty() && file.lang != Lang::Java {
+                        if let Some(d) = self.find_dir_suffix(&parts, f) {
+                            mods = self.dir_files(d, fam);
+                        }
+                    }
                 }
             }
             Lang::CSharp => {
@@ -803,6 +831,63 @@ impl<'a> Ctx<'a> {
                         if hit.is_some() {
                             per_name[i] = hit;
                             break;
+                        }
+                    }
+                }
+            }
+            // Modules are build units, not files: nothing to map.
+            Lang::Swift => {}
+            Lang::Dart => {
+                if let Some(rest) = module.strip_prefix("package:") {
+                    // `package:name/a/b.dart` lives in `<name>/lib/a/b.dart`.
+                    let tail = rest.split_once('/').map(|x| x.1).unwrap_or(rest);
+                    let want = format!("lib/{tail}");
+                    let mut best: Option<(usize, u32)> = None;
+                    if let Some(cands) = self.by_stem.get(stem_of(tail)) {
+                        for &c in cands {
+                            let p: &str = self.files[c as usize].path.as_ref();
+                            let ok = p == want
+                                || p.ends_with(&format!("/{want}"))
+                                || p.ends_with(&format!("/{tail}"));
+                            if ok {
+                                let sc = common_prefix(p, path);
+                                if best.is_none_or(|(s, _)| sc > s) {
+                                    best = Some((sc, c));
+                                }
+                            }
+                        }
+                    }
+                    mods.extend(best.map(|(_, c)| c));
+                } else if !module.contains(':') {
+                    let rel = join_norm(dir, module);
+                    mods.extend(self.by_path.get(rel.as_str()).copied());
+                }
+            }
+            Lang::Lua => {
+                let parts: Vec<&str> = module.split(['.', '/']).filter(|p| !p.is_empty()).collect();
+                let mut init = parts.clone();
+                init.push("init");
+                mods.extend(
+                    self.find_suffix(&parts, f, true)
+                        .or_else(|| self.find_suffix(&init, f, true)),
+                );
+            }
+            Lang::Bash => {
+                let rel = join_norm(dir, module);
+                match self.by_path.get(rel.as_str()) {
+                    Some(&x) => mods.push(x),
+                    None => {
+                        let name = file_name(module);
+                        let hits: Vec<u32> = self
+                            .by_stem
+                            .get(stem_of(name))
+                            .into_iter()
+                            .flatten()
+                            .copied()
+                            .filter(|&c| file_name(self.files[c as usize].path.as_ref()) == name)
+                            .collect();
+                        if hits.len() == 1 {
+                            mods.push(hits[0]);
                         }
                     }
                 }
@@ -878,6 +963,9 @@ impl<'a> Ctx<'a> {
         let mut fc = FileCtx::default();
         for imp in &file.facts.imports {
             let (mods, per_name) = self.resolve_import(f, imp);
+            let package_import = matches!(file.lang, Lang::Kotlin | Lang::Scala)
+                && mods.len() > 1
+                && per_name.iter().all(|x| x.is_none());
             let mut all = mods.clone();
             for (i, (name, alias)) in imp.names.iter().enumerate() {
                 let local: &str = if alias.is_empty() {
@@ -898,6 +986,8 @@ impl<'a> Ctx<'a> {
                         fc.modules.insert(local, vec![nf]);
                         fc.names.insert(local, (name.as_ref(), Some(nf)));
                     }
+                    // A top-level member of a package: any of its files may hold it.
+                    None if package_import => {}
                     None => {
                         fc.names
                             .insert(local, (name.as_ref(), mods.first().copied()));
@@ -915,7 +1005,12 @@ impl<'a> Ctx<'a> {
                 fc.modules.insert(tail, mods.clone());
             }
             let brings_names = imp.wildcard
-                || (imp.names.is_empty() && matches!(file.lang, Lang::C | Lang::Cpp | Lang::Ruby));
+                || (imp.names.is_empty()
+                    && matches!(
+                        file.lang,
+                        Lang::C | Lang::Cpp | Lang::Ruby | Lang::Dart | Lang::Bash
+                    ))
+                || package_import;
             if brings_names {
                 fc.globbed.extend(mods.iter().copied());
             }
@@ -1139,6 +1234,12 @@ impl<'a> Ctx<'a> {
                     None if fc.globbed.binary_search(&cf).is_ok() => 60,
                     None if fc.reach2.binary_search(&cf).is_ok() => 50,
                     None if same_dir && package => 45,
+                    // Same module: approximated by sharing the top-level directory.
+                    None if module_wide(file.lang)
+                        && cpath.split('/').next() == path.split('/').next() =>
+                    {
+                        42
+                    }
                     None => 10,
                 }
             };

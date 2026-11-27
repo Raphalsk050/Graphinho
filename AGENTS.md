@@ -67,6 +67,8 @@ If `graphinho` is not on the PATH, use `target/release/graphinho` (build it firs
 |---|---|
 | `src/model.rs` | Data model: `SymDef`, `RefSite`, `Import`, `FileRec`, `Edge`, `Snapshot`. Strings are `Cow<'static, str>` borrowed from the leaked snapshot buffer. |
 | `src/lang.rs` | Per-language grammar and the table mapping node kinds to `Role`s. Add a language or a construct here first. |
+| `src/extract_more.rs` | Handlers for the grammars with few named fields (Kotlin, Swift, Scala, Dart, Lua, Bash). A child module of `extract.rs`. |
+| `src/json.rs` | The `--json` form of the queries. |
 | `src/extract.rs` | One file in, `FileFacts` out. Generic walker driven by roles, plus `Sp` handlers for language-specific nodes. Also the local type environment used for receiver inference. |
 | `src/resolve.rs` | Import-to-file mapping per language and reference scoring (`resolve_ref`). Produces `Edge`s with a confidence. |
 | `src/index.rs` | Walk, incremental merge, snapshot load/save, and the in-memory `Index` (adjacency, name lookup). |

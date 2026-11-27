@@ -1,6 +1,7 @@
 mod extract;
 mod index;
 mod init;
+mod json;
 mod lang;
 mod live;
 mod mcp;
@@ -46,6 +47,9 @@ struct Cli {
     /// Keep the index in this directory instead of <root>/.graphinho
     #[arg(long, global = true, env = "GRAPHINHO_INDEX_DIR")]
     index_dir: Option<PathBuf>,
+    /// Print structured JSON instead of text
+    #[arg(long, global = true)]
+    json: bool,
     /// Print index timings to stderr
     #[arg(long, global = true)]
     timing: bool,
@@ -209,6 +213,14 @@ fn run(cli: Cli) -> Result<String> {
         }
         Ok(idx)
     };
+    if cli.json {
+        if let Some((name, a, b)) = json_query(&cli.cmd, &mut o, cli.depth)? {
+            let value = json::run(&open(cli.frozen)?, name, &a, &b, &o)?;
+            return Ok(serde_json::to_string_pretty(&value)?
+                + "
+");
+        }
+    }
     Ok(match cli.cmd {
         Cmd::Index { full } => {
             if full {
@@ -320,6 +332,68 @@ fn run(cli: Cli) -> Result<String> {
         Cmd::Ast { file } => debug_ast(&file)?,
         Cmd::Facts { file } => debug_facts(&file)?,
     })
+}
+
+/// Maps a query command to its name and arguments for the JSON form.
+fn json_query(
+    cmd: &Cmd,
+    o: &mut Opts,
+    depth: Option<usize>,
+) -> Result<Option<(&'static str, String, String)>> {
+    let none = String::new;
+    Ok(Some(match cmd {
+        Cmd::Overview => ("overview", none(), none()),
+        Cmd::Search {
+            query,
+            kind,
+            path,
+            no_tests,
+        } => {
+            if let Some(k) = kind {
+                o.kind = Some(match SymKind::parse(k) {
+                    Some(k) => k,
+                    None => bail!("unknown kind '{k}'"),
+                });
+            }
+            o.path = path.clone();
+            o.include_tests = !no_tests;
+            ("search", query.join(" "), none())
+        }
+        Cmd::Show { selector, .. } => ("show", selector.clone(), none()),
+        Cmd::Source { selector } => ("source", selector.clone(), none()),
+        Cmd::Refs { selector, no_tests } => {
+            o.include_tests = !no_tests;
+            ("refs", selector.clone(), none())
+        }
+        Cmd::Callers { selector } => ("callers", selector.clone(), none()),
+        Cmd::Callees { selector } => ("callees", selector.clone(), none()),
+        Cmd::File { path } => ("file", path.clone(), none()),
+        Cmd::Deps { path, reverse } => (
+            "deps",
+            path.clone(),
+            if *reverse {
+                "reverse".to_string()
+            } else {
+                none()
+            },
+        ),
+        Cmd::Impact { selector } => {
+            o.depth = depth.unwrap_or(3);
+            ("impact", selector.clone(), none())
+        }
+        Cmd::Tests { selector } => {
+            o.depth = depth.unwrap_or(4);
+            ("tests", selector.clone(), none())
+        }
+        Cmd::Context { query, path } => {
+            o.path = path.clone();
+            ("context", query.join(" "), none())
+        }
+        Cmd::Path { from, to } => ("path", from.clone(), to.clone()),
+        Cmd::Changed { base } => ("changed", base.clone(), none()),
+        Cmd::Stats => ("stats", none(), none()),
+        _ => return Ok(None),
+    }))
 }
 
 fn lang_of(file: &std::path::Path) -> Result<Lang> {

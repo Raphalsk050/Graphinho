@@ -43,6 +43,9 @@ struct Cli {
     /// How many hops to follow (callers, callees, impact, tests)
     #[arg(long, short = 'd', global = true)]
     depth: Option<usize>,
+    /// Keep the index in this directory instead of <root>/.graphinho
+    #[arg(long, global = true, env = "GRAPHINHO_INDEX_DIR")]
+    index_dir: Option<PathBuf>,
     /// Print index timings to stderr
     #[arg(long, global = true)]
     timing: bool,
@@ -179,6 +182,9 @@ fn run(cli: Cli) -> Result<String> {
         Some(r) => index::explicit_root(r)?,
         None => index::find_root(&cwd),
     };
+    if let Some(d) = &cli.index_dir {
+        index::set_index_dir(d.clone());
+    }
     let mut o = Opts::default();
     if let Some(l) = cli.limit {
         o.limit = l;
@@ -206,7 +212,7 @@ fn run(cli: Cli) -> Result<String> {
     Ok(match cli.cmd {
         Cmd::Index { full } => {
             if full {
-                let _ = std::fs::remove_file(root.join(index::DIR).join("index.bin"));
+                let _ = std::fs::remove_file(index::index_dir(&root).join("index.bin"));
             }
             let t = std::time::Instant::now();
             let (idx, st) = Index::open(&root, false)?;

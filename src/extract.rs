@@ -269,6 +269,22 @@ fn clean_doc(raw: &[&str]) -> String {
             if l.chars().all(|c| !c.is_alphanumeric()) {
                 continue;
             }
+            // Editor and tool directives are not documentation.
+            const NOISE: [&str; 10] = [
+                "frozen_string_literal",
+                ":markup:",
+                "-*-",
+                "coding:",
+                "eslint-",
+                "@ts-",
+                "pragma",
+                "nolint",
+                "noqa",
+                "clang-format",
+            ];
+            if l.starts_with('!') || NOISE.iter().any(|p| l.contains(p)) {
+                continue;
+            }
             if !out.is_empty() {
                 out.push(' ');
             }
@@ -587,6 +603,16 @@ impl<'a> Extractor<'a> {
                 return s(ty);
             }
         }
+        // `make().run()`: the receiver is whatever the call returns.
+        if matches!(
+            self.role(n),
+            Role::Call | Role::New | Role::Sp(Sp::JsCall) | Role::Sp(Sp::RubyCall)
+        ) {
+            let ty = self.type_of_value(n);
+            if !ty.is_empty() {
+                return s(&ty);
+            }
+        }
         if t.len() <= 60 && !t.contains(|c: char| c.is_whitespace() || matches!(c, '(' | '[' | '{'))
         {
             s(t.trim_start_matches('$'))
@@ -757,6 +783,7 @@ impl<'a> Extractor<'a> {
         let _ = has_body;
         if self.lang == Lang::Ruby {
             raw = raw.lines().next().unwrap_or("");
+            raw = raw.split(" #").next().unwrap_or(raw);
         }
         let mut sig = collapse(raw, SIG_CAP);
         while sig.ends_with(['{', ':', '=', ' ', ';']) || sig.ends_with("=>") {
@@ -2051,6 +2078,15 @@ impl<'a> Extractor<'a> {
                         };
                         self.add_import(&module, vec![], Self::line(n), false);
                         return;
+                    }
+                }
+                "include" | "extend" | "prepend" => {
+                    // Mixins are how Ruby types inherit behaviour.
+                    if let Some(a) = args {
+                        if self.cur_kind().is_type() || self.cur_kind() == SymKind::Module {
+                            self.heritage(a, RefKind::Extends, true);
+                            return;
+                        }
                     }
                 }
                 "attr_accessor" | "attr_reader" | "attr_writer" => {

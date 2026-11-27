@@ -218,8 +218,23 @@ fn parse_one(root: &Path, f: &Found) -> FileRec {
     }
 }
 
+static INDEX_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Stores the index outside the repository (read-only checkouts, experiments).
+pub fn set_index_dir(dir: PathBuf) {
+    let _ = INDEX_DIR.set(dir);
+}
+
+/// Where the index of `root` lives.
+pub fn index_dir(root: &Path) -> PathBuf {
+    match INDEX_DIR.get() {
+        Some(d) => d.clone(),
+        None => root.join(DIR),
+    }
+}
+
 fn load(root: &Path) -> Option<Snapshot> {
-    let bytes = std::fs::read(root.join(DIR).join(FILE)).ok()?;
+    let bytes = std::fs::read(index_dir(root).join(FILE)).ok()?;
     if bytes.len() < 16 || &bytes[..8] != MAGIC {
         return None;
     }
@@ -372,7 +387,7 @@ impl Index {
     }
 
     fn save(&self) -> Result<()> {
-        let dir = self.root.join(DIR);
+        let dir = index_dir(&self.root);
         std::fs::create_dir_all(&dir)?;
         let ignore = dir.join(".gitignore");
         if !ignore.exists() {

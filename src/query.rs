@@ -492,6 +492,21 @@ fn ranked_search(idx: &Index, query: &str, o: &Opts) -> Vec<(u32, f32)> {
     hits
 }
 
+/// The type a method belongs to, also when it is defined outside the type body.
+fn owner_type(idx: &Index, id: u32) -> Option<u32> {
+    let sy = idx.sym(id);
+    if let Some(p) = idx.parent(id) {
+        if idx.sym(p).kind.is_type() {
+            return Some(p);
+        }
+    }
+    let owner = sy.scope.rsplit("::").next().filter(|x| !x.is_empty())?;
+    idx.out(id)
+        .iter()
+        .find(|e| e.kind == RefKind::Type && idx.sym(e.to).name == owner)
+        .map(|e| e.to)
+}
+
 /// Methods in base types that `id` overrides or implements.
 fn overridden(idx: &Index, id: u32) -> Vec<u32> {
     let sy = idx.sym(id);
@@ -499,7 +514,7 @@ fn overridden(idx: &Index, id: u32) -> Vec<u32> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    let mut owners: Vec<u32> = idx.parent(id).into_iter().collect();
+    let mut owners: Vec<u32> = owner_type(idx, id).into_iter().collect();
     let mut seen: FxHashSet<u32> = owners.iter().copied().collect();
     let mut depth = 0;
     while !owners.is_empty() && depth < 4 {
@@ -532,12 +547,9 @@ fn overriders(idx: &Index, id: u32) -> Vec<u32> {
     if !sy.kind.is_callable() {
         return Vec::new();
     }
-    let Some(owner) = idx.parent(id) else {
+    let Some(owner) = owner_type(idx, id) else {
         return Vec::new();
     };
-    if !idx.sym(owner).kind.is_type() {
-        return Vec::new();
-    }
     let mut out = Vec::new();
     let mut seen: FxHashSet<u32> = FxHashSet::default();
     let mut types = vec![owner];
@@ -550,7 +562,7 @@ fn overriders(idx: &Index, id: u32) -> Vec<u32> {
                 {
                     continue;
                 }
-                for m in idx.children(e.from) {
+                for m in members(idx, e.from) {
                     let ms = idx.sym(m);
                     if ms.name == sy.name && ms.kind.is_callable() {
                         out.push(m);
@@ -1586,6 +1598,7 @@ pub fn overview(idx: &Index, o: &Opts) -> String {
     }
     for (d, (n, li, mut top)) in dv {
         top.sort_unstable_by_key(|x| std::cmp::Reverse(x.0));
+        top.dedup_by(|a, b| idx.sym(a.1).name == idx.sym(b.1).name);
         let names: Vec<String> = top
             .iter()
             .take(4)
@@ -1610,8 +1623,16 @@ pub fn overview(idx: &Index, o: &Opts) -> String {
                 .filter(|&id| idx.sym(id).kind.is_callable() && !is_test(idx, id)),
         );
     }
+    // Shallow paths first: vendored and example programs sink to the bottom.
+    entries.sort_by_key(|&id| {
+        let p: &str = idx.file(id).path.as_ref();
+        let vendored = ["external", "third_party", "vendor", "examples", "deps"]
+            .iter()
+            .any(|d| p.split('/').any(|c| c == *d));
+        (vendored, p.matches('/').count(), id)
+    });
     if !entries.is_empty() {
-        let _ = writeln!(s, "entry points:");
+        let _ = writeln!(s, "entry points ({}):", entries.len());
         for id in entries.iter().take(12) {
             let _ = writeln!(s, "  {}", line1(idx, *id));
         }

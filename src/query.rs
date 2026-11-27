@@ -3,6 +3,7 @@
 
 use crate::index::Index;
 use crate::model::*;
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 use std::fmt::Write;
@@ -341,6 +342,30 @@ fn stem(t: &str) -> &str {
     t
 }
 
+/// ASCII case-insensitive substring test; `needle` must already be lowercase.
+fn contains_ci(hay: &str, needle: &str) -> bool {
+    let (h, n) = (hay.as_bytes(), needle.as_bytes());
+    if n.is_empty() {
+        return true;
+    }
+    if h.len() < n.len() {
+        return false;
+    }
+    let first = n[0];
+    'outer: for i in 0..=h.len() - n.len() {
+        if h[i].to_ascii_lowercase() != first {
+            continue;
+        }
+        for j in 1..n.len() {
+            if h[i + j].to_ascii_lowercase() != n[j] {
+                continue 'outer;
+            }
+        }
+        return true;
+    }
+    false
+}
+
 fn ranked_search(idx: &Index, query: &str, o: &Opts) -> Vec<(u32, f32)> {
     let terms: Vec<String> = query
         .split_whitespace()
@@ -352,83 +377,182 @@ fn ranked_search(idx: &Index, query: &str, o: &Opts) -> Vec<(u32, f32)> {
         return Vec::new();
     }
     let path_filter = o.path.as_ref().map(|p| p.replace('\\', "/"));
-    let mut hits: Vec<(u32, f32)> = Vec::new();
-    for (fi, file) in idx.files.iter().enumerate() {
-        if let Some(pf) = &path_filter {
-            if !file.path.contains(pf.as_str()) {
-                continue;
+    let mut hits: Vec<(u32, f32)> = idx
+        .files
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(fi, file)| {
+            let mut out: Vec<(u32, f32)> = Vec::new();
+            if let Some(pf) = &path_filter {
+                if !file.path.contains(pf.as_str()) {
+                    return out;
+                }
             }
-        }
-        let path_lower = file.path.to_lowercase();
-        let b = idx.base[fi];
-        for (i, sy) in file.facts.symbols.iter().enumerate() {
-            if let Some(k) = o.kind {
-                if sy.kind != k {
+            let path: &str = file.path.as_ref();
+            let path_hits: Vec<bool> = terms.iter().map(|t| contains_ci(path, t)).collect();
+            let b = idx.base[fi];
+            for (i, sy) in file.facts.symbols.iter().enumerate() {
+                if let Some(k) = o.kind {
+                    if sy.kind != k {
+                        continue;
+                    }
+                } else if sy.kind == SymKind::Impl {
                     continue;
                 }
-            } else if sy.kind == SymKind::Impl {
-                continue;
-            }
-            let name_lower = sy.name.to_lowercase();
-            let toks = tokens(sy.name.as_ref());
-            let mut score = 0f32;
-            let mut matched = 0;
-            for t in &terms {
-                let ts = stem(t);
-                let s = if toks.iter().any(|x| x == t) {
-                    10.0
-                } else if toks.iter().any(|x| stem(x) == ts) {
-                    8.0
-                } else if name_lower.contains(t.as_str()) {
-                    6.0
-                } else if path_lower.contains(t.as_str()) {
-                    2.5
-                } else if !sy.doc.is_empty() && sy.doc.to_lowercase().contains(t.as_str()) {
-                    2.0
-                } else if sy.sig.to_lowercase().contains(t.as_str()) {
-                    1.0
-                } else {
-                    0.0
-                };
-                if s > 0.0 {
-                    matched += 1;
+                let name: &str = sy.name.as_ref();
+                // Cheap rejection first: most symbols match no term at all.
+                let mut any = false;
+                for t in &terms {
+                    if contains_ci(name, t) || contains_ci(&sy.doc, t) || contains_ci(&sy.sig, t) {
+                        any = true;
+                        break;
+                    }
                 }
-                score += s;
+                let is_file = sy.kind == SymKind::File;
+                if !any && !(is_file && path_hits.iter().any(|x| *x)) {
+                    continue;
+                }
+                let toks = tokens(name);
+                let mut score = 0f32;
+                let mut matched = 0;
+                for (ti, t) in terms.iter().enumerate() {
+                    let ts = stem(t);
+                    let s = if toks.iter().any(|x| x == t) {
+                        10.0
+                    } else if toks.iter().any(|x| stem(x) == ts) {
+                        8.0
+                    } else if contains_ci(name, t) {
+                        6.0
+                    } else if path_hits[ti] {
+                        2.5
+                    } else if contains_ci(&sy.doc, t) {
+                        2.0
+                    } else if contains_ci(&sy.sig, t) {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    if s > 0.0 {
+                        matched += 1;
+                    }
+                    score += s;
+                }
+                if matched == 0 {
+                    continue;
+                }
+                if name.eq_ignore_ascii_case(&whole) {
+                    score += 25.0;
+                } else if name.len() >= whole.len()
+                    && name.is_char_boundary(whole.len())
+                    && name[..whole.len()].eq_ignore_ascii_case(&whole)
+                {
+                    score += 6.0;
+                }
+                if matched == terms.len() {
+                    score *= 1.6;
+                }
+                // Short names that match are more specific than long ones.
+                score *= 1.0 + 1.0 / (1.0 + toks.len() as f32);
+                score *= match kind_rank(sy.kind) {
+                    0 | 1 => 1.0,
+                    2 => 0.85,
+                    3 | 4 => 0.7,
+                    _ => 0.5,
+                };
+                if sy.flags & flags::TEST != 0 {
+                    score *= if o.include_tests { 0.6 } else { 0.0 };
+                }
+                if sy.flags & flags::DECL != 0 {
+                    score *= 0.7;
+                }
+                let id = b + i as u32;
+                score += (1.0 + idx.in_degree(id) as f32).ln() * 0.8;
+                if score > 0.0 {
+                    out.push((id, score));
+                }
             }
-            if matched == 0 {
-                continue;
-            }
-            if name_lower == whole {
-                score += 25.0;
-            } else if name_lower.starts_with(&whole) {
-                score += 6.0;
-            }
-            if matched == terms.len() {
-                score *= 1.6;
-            }
-            // Short names that match are more specific than long ones.
-            score *= 1.0 + 1.0 / (1.0 + toks.len() as f32);
-            score *= match kind_rank(sy.kind) {
-                0 | 1 => 1.0,
-                2 => 0.85,
-                3 | 4 => 0.7,
-                _ => 0.5,
-            };
-            if sy.flags & flags::TEST != 0 {
-                score *= if o.include_tests { 0.6 } else { 0.0 };
-            }
-            if sy.flags & flags::DECL != 0 {
-                score *= 0.7;
-            }
-            let id = b + i as u32;
-            score += (1.0 + idx.in_degree(id) as f32).ln() * 0.8;
-            if score > 0.0 {
-                hits.push((id, score));
-            }
-        }
-    }
+            out
+        })
+        .collect();
     hits.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap().then(a.0.cmp(&b.0)));
     hits
+}
+
+/// Methods in base types that `id` overrides or implements.
+fn overridden(idx: &Index, id: u32) -> Vec<u32> {
+    let sy = idx.sym(id);
+    if !sy.kind.is_callable() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut owners: Vec<u32> = idx.parent(id).into_iter().collect();
+    let mut seen: FxHashSet<u32> = owners.iter().copied().collect();
+    let mut depth = 0;
+    while !owners.is_empty() && depth < 4 {
+        let mut next = Vec::new();
+        for owner in owners {
+            for e in idx.out(owner) {
+                if !matches!(e.kind, RefKind::Extends | RefKind::Implements) || !seen.insert(e.to) {
+                    continue;
+                }
+                for m in members(idx, e.to) {
+                    let ms = idx.sym(m);
+                    if ms.name == sy.name && ms.kind.is_callable() && m != id {
+                        out.push(m);
+                    }
+                }
+                next.push(e.to);
+            }
+        }
+        owners = next;
+        depth += 1;
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Methods in subtypes that override or implement `id`.
+fn overriders(idx: &Index, id: u32) -> Vec<u32> {
+    let sy = idx.sym(id);
+    if !sy.kind.is_callable() {
+        return Vec::new();
+    }
+    let Some(owner) = idx.parent(id) else {
+        return Vec::new();
+    };
+    if !idx.sym(owner).kind.is_type() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut seen: FxHashSet<u32> = FxHashSet::default();
+    let mut types = vec![owner];
+    let mut depth = 0;
+    while !types.is_empty() && depth < 4 && out.len() < 500 {
+        let mut next = Vec::new();
+        for t in types {
+            for e in idx.inc(t) {
+                if !matches!(e.kind, RefKind::Extends | RefKind::Implements) || !seen.insert(e.from) {
+                    continue;
+                }
+                for m in idx.children(e.from) {
+                    let ms = idx.sym(m);
+                    if ms.name == sy.name && ms.kind.is_callable() {
+                        out.push(m);
+                    }
+                }
+                // An impl block stands for its type when walking further down.
+                if idx.sym(e.from).kind != SymKind::Impl {
+                    next.push(e.from);
+                }
+            }
+        }
+        types = next;
+        depth += 1;
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 fn is_call(k: RefKind) -> bool {
@@ -450,6 +574,9 @@ fn targets_of(idx: &Index, id: u32) -> Vec<u32> {
         v.extend(members(idx, id).into_iter().filter(|&m| {
             matches!(idx.sym(m).kind, SymKind::Constructor)
         }));
+    } else if sy.kind.is_callable() {
+        // A call through the base type may land here.
+        v.extend(overridden(idx, id));
     }
     v
 }
@@ -585,6 +712,10 @@ fn card(idx: &Index, id: u32, o: &Opts, src: &mut Sources) -> String {
             }
         }
     }
+    let up: Vec<(u32, u32, u8)> = overridden(idx, id).into_iter().map(|x| (x, 0, 3)).collect();
+    let down: Vec<(u32, u32, u8)> = overriders(idx, id).into_iter().map(|x| (x, 0, 3)).collect();
+    list_edges(idx, &mut s, "overrides", up, lim);
+    list_edges(idx, &mut s, "overridden by", down, lim);
     list_edges(idx, &mut s, "extends/implements", bases, lim);
     list_edges(idx, &mut s, "calls", calls, lim);
     list_edges(idx, &mut s, "uses types", types, lim);
@@ -971,6 +1102,12 @@ fn dependents(idx: &Index, roots: &[u32], depth: usize) -> Vec<(u32, usize)> {
             if !dist.contains_key(&e.from) {
                 dist.insert(e.from, d + 1);
                 q.push_back(e.from);
+            }
+        }
+        for m in overriders(idx, id) {
+            if !dist.contains_key(&m) {
+                dist.insert(m, d + 1);
+                q.push_back(m);
             }
         }
         // Being a member of a type makes the type depend on it too.

@@ -4,6 +4,8 @@ mod lang;
 mod model;
 mod query;
 mod resolve;
+#[cfg(test)]
+mod tests;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};

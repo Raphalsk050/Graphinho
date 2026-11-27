@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graphinho</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #16181d; --muted: #6b7280; --line: #e3e6eb;
+  --accent: #2563eb; --accent-soft: #dbe7ff; --edge: 30, 41, 59; --hover: #f0f2f6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1116; --panel: #151a21; --ink: #e6e9ef; --muted: #8b95a5; --line: #252c37;
+    --accent: #6ea0ff; --accent-soft: #1b2a47; --edge: 148, 163, 184; --hover: #1c232d;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg); color: var(--ink);
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  display: grid; grid-template-rows: auto 1fr; overflow: hidden;
+}
+header {
+  display: flex; align-items: center; gap: 14px; padding: 8px 14px;
+  background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0;
+}
+.brand { font-weight: 650; letter-spacing: .2px; white-space: nowrap; }
+.brand small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+.search { position: relative; flex: 0 1 380px; min-width: 140px; }
+.search input {
+  width: 100%; padding: 6px 10px; border-radius: 7px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--ink); font: inherit; outline: none;
+}
+.search input:focus { border-color: var(--accent); }
+#results {
+  position: absolute; top: 34px; left: 0; right: 0; z-index: 20; display: none;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  max-height: 60vh; overflow: auto; box-shadow: 0 10px 30px rgba(0,0,0,.18);
+}
+#results div { padding: 6px 10px; cursor: pointer; border-bottom: 1px solid var(--line); }
+#results div:last-child { border-bottom: 0; }
+#results div:hover, #results div.on { background: var(--hover); }
+#results b { font-weight: 600; }
+#results span { color: var(--muted); font-size: 12px; }
+#crumbs { display: flex; gap: 4px; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; flex: 1; }
+#crumbs a { color: var(--accent); cursor: pointer; text-decoration: none; }
+#crumbs i { color: var(--muted); font-style: normal; }
+.opts { display: flex; gap: 10px; align-items: center; color: var(--muted); white-space: nowrap; }
+.opts label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
+.opts select, .opts button {
+  font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 3px 7px; cursor: pointer;
+}
+main { display: grid; grid-template-columns: 1fr 420px; min-height: 0; }
+#stage { position: relative; min-width: 0; min-height: 0; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+canvas.drag { cursor: grabbing; }
+#hint {
+  position: absolute; left: 12px; bottom: 10px; color: var(--muted); font-size: 12px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 4px 9px;
+}
+#legend {
+  position: absolute; left: 12px; top: 10px; display: flex; flex-direction: column; gap: 3px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px;
+  max-height: 45%; overflow: auto; font-size: 12px;
+}
+#legend div { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+#legend em { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+aside {
+  background: var(--panel); border-left: 1px solid var(--line);
+  display: grid; grid-template-rows: auto 1fr; min-height: 0; min-width: 0;
+}
+#tabs { display: flex; gap: 2px; padding: 8px 10px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+#tabs button {
+  font: inherit; border: 0; background: none; color: var(--muted); padding: 5px 9px; cursor: pointer;
+  border-bottom: 2px solid transparent;
+}
+#tabs button.on { color: var(--ink); border-bottom-color: var(--accent); }
+#detail {
+  margin: 0; padding: 12px 14px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+}
+#detail a { color: var(--accent); cursor: pointer; text-decoration: none; }
+#detail a:hover { text-decoration: underline; }
+@media (max-width: 900px) {
+  main { grid-template-columns: 1fr; grid-template-rows: 55% 45%; }
+  aside { border-left: 0; border-top: 1px solid var(--line); }
+  .opts label span { display: none; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Graphinho<small id="meta"></small></div>
+  <div class="search">
+    <input id="q" placeholder="Search symbols, files, words…  ( / )" autocomplete="off" spellcheck="false">
+    <div id="results"></div>
+  </div>
+  <div id="crumbs"></div>
+  <div class="opts">
+    <label><input type="checkbox" id="tests" checked><span>tests</span></label>
+    <label><span>depth</span>
+      <select id="depth"><option>1</option><option>2</option><option>3</option></select>
+    </label>
+    <button id="fit" title="Fit graph to view">fit</button>
+  </div>
+</header>
+<main>
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="legend"></div>
+    <div id="hint">scroll: zoom · drag: pan · click: details · double-click: open</div>
+  </div>
+  <aside>
+    <div id="tabs"></div>
+    <pre id="detail">Select a node, or search for a symbol.</pre>
+  </aside>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const canvas = $("c"), ctx = canvas.getContext("2d");
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const PALETTE = ["#4f8cf7", "#f2994a", "#27ae60", "#eb5757", "#9b51e0", "#00a3a3", "#e0a800",
+                 "#d6336c", "#6c7a89", "#2d9cdb", "#8d6e63", "#7cb342"];
+const KIND_COLOR = { fn: "#4f8cf7", method: "#4f8cf7", ctor: "#2d9cdb", class: "#f2994a",
+  struct: "#f2994a", interface: "#9b51e0", trait: "#9b51e0", enum: "#e0a800", type: "#e0a800",
+  const: "#27ae60", var: "#27ae60", field: "#7cb342", prop: "#7cb342", variant: "#8d6e63",
+  macro: "#d6336c", test: "#eb5757", module: "#6c7a89", namespace: "#6c7a89", file: "#6c7a89",
+  impl: "#6c7a89", union: "#f2994a" };
+
+// ------------------------------------------------------------ graph state
+let G = { nodes: [], edges: [], mode: "files" };
+let view = { k: 1, x: 0, y: 0 };
+let hover = -1, selected = -1, dragNode = -1, dragging = false, moved = false, last = null;
+let nav = [{ type: "files", focus: "" }];
+let generation = 0, worker = null, needsDraw = true, autoFit = true;
+const keep = new Map(); // node key -> last position, so reloads do not reshuffle
+
+function key(n) { return n.path + (n.line ? ":" + n.line : ""); }
+
+// The layout runs off the main thread; it only ever posts positions back.
+const SIM = `
+let n = 0, x, y, vx, vy, deg, src, dst, w, alpha = 0, pinned = -1, px = 0, py = 0, timer = null;
+function tick() {
+  const k = Math.sqrt(n) * 14 + 60;
+  // short range: exact repulsion inside a grid cell neighbourhood
+  const cell = 90, grid = new Map();
+  for (let i = 0; i < n; i++) {
+    const g = ((x[i] / cell) | 0) * 73856093 ^ ((y[i] / cell) | 0) * 19349663;
+    const b = grid.get(g); if (b) b.push(i); else grid.set(g, [i]);
+  }
+  for (let i = 0; i < n; i++) {
+    const cx = (x[i] / cell) | 0, cy = (y[i] / cell) | 0;
+    for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+      const b = grid.get((cx + ox) * 73856093 ^ (cy + oy) * 19349663); if (!b) continue;
+      for (const j of b) {
+        if (j <= i) continue;
+        let dx = x[i] - x[j], dy = y[i] - y[j], d2 = dx * dx + dy * dy + 0.01;
+        if (d2 > cell * cell) continue;
+        const f = 900 / d2; dx *= f; dy *= f;
+        vx[i] += dx; vy[i] += dy; vx[j] -= dx; vy[j] -= dy;
+      }
+    }
+    // long range: a random sample stands in for everything else
+    const S = Math.min(12, n - 1);
+    for (let s = 0; s < S; s++) {
+      const j = (Math.random() * n) | 0; if (j === i) continue;
+      let dx = x[i] - x[j], dy = y[i] - y[j], d2 = dx * dx + dy * dy + 25;
+      const f = (2200 * (n / S) * 0.02) / d2;
+      vx[i] += dx * f; vy[i] += dy * f;
+    }
+    const g = deg[i] ? 0.006 : 0.035; // unlinked nodes would otherwise drift away
+    vx[i] -= x[i] * g; vy[i] -= y[i] * g;
+  }
+  for (let e = 0; e < src.length; e++) {
+    const a = src[e], b = dst[e];
+    let dx = x[b] - x[a], dy = y[b] - y[a];
+    const d = Math.sqrt(dx * dx + dy * dy) + 0.01, rest = 46 + 3 * Math.sqrt(deg[a] + deg[b]);
+    const f = (d - rest) / d * 0.06 * w[e] / (1 + 0.12 * Math.min(deg[a], deg[b]));
+    dx *= f; dy *= f; vx[a] += dx; vy[a] += dy; vx[b] -= dx; vy[b] -= dy;
+  }
+  for (let i = 0; i < n; i++) {
+    if (i === pinned) { x[i] = px; y[i] = py; vx[i] = vy[i] = 0; continue; }
+    vx[i] *= 0.82; vy[i] *= 0.82;
+    const sp = Math.hypot(vx[i], vy[i]), cap = 40 * alpha + 2;
+    const s = sp > cap ? cap / sp : 1;
+    x[i] += vx[i] * s * alpha; y[i] += vy[i] * s * alpha;
+  }
+  alpha *= 0.985;
+}
+function loop() {
+  const t0 = performance.now();
+  let steps = 0;
+  // a few steps per frame keeps small graphs animated instead of popping into place
+  const most = n < 400 ? 6 : 1000;
+  while (alpha > 0.02 && steps < most && performance.now() - t0 < 14) { tick(); steps++; }
+  if (steps) postMessage({ x: x.slice(), y: y.slice(), done: alpha <= 0.02 });
+  timer = alpha > 0.02 ? setTimeout(loop, 16) : null;
+}
+onmessage = (m) => {
+  const d = m.data;
+  if (d.type === "init") {
+    n = d.n; x = d.x; y = d.y; vx = new Float32Array(n); vy = new Float32Array(n);
+    src = d.src; dst = d.dst; w = d.w; deg = d.deg; alpha = d.alpha; pinned = -1;
+  } else if (d.type === "pin") { pinned = d.i; px = d.x; py = d.y; alpha = Math.max(alpha, 0.25); }
+  else if (d.type === "unpin") { pinned = -1; }
+  if (!timer && n) loop();
+};`;
+
+function startLayout(alpha) {
+  if (worker) worker.terminate();
+  const n = G.nodes.length;
+  if (!n) return;
+  worker = new Worker(URL.createObjectURL(new Blob([SIM], { type: "text/javascript" })));
+  const x = new Float32Array(n), y = new Float32Array(n), deg = new Float32Array(n);
+  const groups = [...new Set(G.nodes.map((v) => v.group))];
+  const R = Math.sqrt(n) * 26 + 40;
+  let known = 0;
+  G.nodes.forEach((v, i) => {
+    const old = keep.get(key(v));
+    if (old) { x[i] = old[0]; y[i] = old[1]; known++; return; }
+    // start each group in its own sector so clusters form quickly
+    const a = (groups.indexOf(v.group) / groups.length) * Math.PI * 2;
+    x[i] = Math.cos(a) * R * 0.6 + (Math.random() - 0.5) * R * 0.5;
+    y[i] = Math.sin(a) * R * 0.6 + (Math.random() - 0.5) * R * 0.5;
+  });
+  const m = G.edges.length, src = new Uint32Array(m), dst = new Uint32Array(m), w = new Float32Array(m);
+  G.edges.forEach((e, i) => {
+    src[i] = e[0]; dst[i] = e[1];
+    w[i] = typeof e[2] === "number" ? Math.min(3, 0.6 + Math.log2(1 + e[2]) * 0.5) : (e[2] === "member" ? 2.2 : 1);
+    deg[e[0]]++; deg[e[1]]++;
+  });
+  G.x = x.slice(); G.y = y.slice(); G.deg = deg;
+  worker.onmessage = (ev) => {
+    G.x = ev.data.x; G.y = ev.data.y;
+    if (autoFit && dragNode < 0) fit(ev.data.done);
+    needsDraw = true;
+  };
+  const a = known > n * 0.7 ? Math.min(alpha, 0.3) : alpha;
+  worker.postMessage({ type: "init", n, x, y, src, dst, w, deg, alpha: a });
+}
+
+function radius(v) {
+  if (G.mode === "files") return Math.max(3.5, Math.min(26, 2.2 + Math.sqrt(v.size || 1) * 0.42));
+  return (v.root ? 8 : 5) + Math.min(6, Math.sqrt(v.size || 1) * 0.35);
+}
+
+function color(v) {
+  if (G.mode === "symbols") return KIND_COLOR[v.kind] || "#6c7a89";
+  return G.colors.get(v.group) || "#6c7a89";
+}
+
+function setGraph(g) {
+  G.nodes.forEach((v, i) => { if (G.x) keep.set(key(v), [G.x[i], G.y[i]]); });
+  G = g;
+  const counts = new Map();
+  g.nodes.forEach((v) => counts.set(v.group, (counts.get(v.group) || 0) + (v.files || 1)));
+  const order = [...counts.entries()].sort((a, b) => b[1] - a[1]).map((e) => e[0]);
+  G.colors = new Map(order.map((name, i) => [name, PALETTE[i % PALETTE.length]]));
+  G.adj = g.nodes.map(() => []);
+  g.edges.forEach((e, i) => { G.adj[e[0]].push(i); G.adj[e[1]].push(i); });
+  hover = selected = -1; autoFit = true;
+  legend(order, counts);
+  startLayout(1);
+}
+
+function legend(order, counts) {
+  const box = $("legend");
+  box.innerHTML = "";
+  const rows = G.mode === "files"
+    ? order.slice(0, 12).map((g) => [G.colors.get(g), `${g}  (${counts.get(g)})`])
+    : [...new Set(G.nodes.map((v) => v.kind))].map((k) => [KIND_COLOR[k] || "#6c7a89", k]);
+  for (const [c, text] of rows) {
+    const d = document.createElement("div"), dot = document.createElement("em");
+    dot.style.background = c; d.append(dot, text); box.append(d);
+  }
+}
+
+// ---------------------------------------------------------------- drawing
+function resize() {
+  const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, r.width * dpr); canvas.height = Math.max(1, r.height * dpr);
+  needsDraw = true;
+}
+
+function fit(animate) {
+  if (!G.x || !G.nodes.length) return;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < G.nodes.length; i++) {
+    x0 = Math.min(x0, G.x[i]); x1 = Math.max(x1, G.x[i]);
+    y0 = Math.min(y0, G.y[i]); y1 = Math.max(y1, G.y[i]);
+  }
+  const r = canvas.getBoundingClientRect(), pad = 60;
+  const k = Math.min(2.2, (r.width - pad) / (x1 - x0 + 1), (r.height - pad) / (y1 - y0 + 1));
+  const tx = r.width / 2 - ((x0 + x1) / 2) * k, ty = r.height / 2 - ((y0 + y1) / 2) * k;
+  const t = animate ? 1 : 0.3;
+  view.k += (k - view.k) * t; view.x += (tx - view.x) * t; view.y += (ty - view.y) * t;
+  needsDraw = true;
+}
+
+function draw() {
+  requestAnimationFrame(draw);
+  if (!needsDraw || !G.x) return;
+  needsDraw = false;
+  const dpr = window.devicePixelRatio || 1, W = canvas.width / dpr, H = canvas.height / dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  const { k, x: tx, y: ty } = view, X = G.x, Y = G.y, N = G.nodes, E = G.edges;
+  const focus = hover >= 0 ? hover : selected;
+  const near = new Set();
+  if (focus >= 0) for (const ei of G.adj[focus]) { near.add(E[ei][0]); near.add(E[ei][1]); }
+  const rgb = css("--edge");
+
+  // edges: one path for everything, a second one for the focused node
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = `rgba(${rgb}, ${focus >= 0 ? 0.06 : Math.max(0.05, Math.min(0.22, 900 / (E.length + 1)))})`;
+  ctx.beginPath();
+  for (let i = 0; i < E.length; i++) {
+    const a = E[i][0], b = E[i][1];
+    const ax = X[a] * k + tx, ay = Y[a] * k + ty, bx = X[b] * k + tx, by = Y[b] * k + ty;
+    if ((ax < 0 && bx < 0) || (ax > W && bx > W) || (ay < 0 && by < 0) || (ay > H && by > H)) continue;
+    ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+  }
+  ctx.stroke();
+  if (focus >= 0) {
+    ctx.lineWidth = 1.6;
+    for (const dir of [0, 1]) {
+      ctx.strokeStyle = dir ? "#f2994a" : css("--accent");
+      ctx.beginPath();
+      for (const ei of G.adj[focus]) {
+        const a = E[ei][0], b = E[ei][1];
+        if ((a === focus) !== (dir === 0)) continue;
+        const ax = X[a] * k + tx, ay = Y[a] * k + ty, bx = X[b] * k + tx, by = Y[b] * k + ty;
+        ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+        // arrow head at the target
+        const ang = Math.atan2(by - ay, bx - ax), r = radius(N[b]) * Math.max(0.6, Math.min(1.6, k)) + 3;
+        const hx = bx - Math.cos(ang) * r, hy = by - Math.sin(ang) * r;
+        ctx.moveTo(hx, hy); ctx.lineTo(hx - Math.cos(ang - 0.4) * 7, hy - Math.sin(ang - 0.4) * 7);
+        ctx.moveTo(hx, hy); ctx.lineTo(hx - Math.cos(ang + 0.4) * 7, hy - Math.sin(ang + 0.4) * 7);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // nodes, batched by colour
+  const zoom = Math.max(0.6, Math.min(1.6, k));
+  const buckets = new Map();
+  for (let i = 0; i < N.length; i++) {
+    const sx = X[i] * k + tx, sy = Y[i] * k + ty;
+    if (sx < -30 || sy < -30 || sx > W + 30 || sy > H + 30) continue;
+    const c = color(N[i]);
+    let b = buckets.get(c); if (!b) buckets.set(c, (b = []));
+    b.push(i);
+  }
+  for (const [c, list] of buckets) {
+    for (const dim of [true, false]) {
+      ctx.globalAlpha = dim ? 0.22 : 1;
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      for (const i of list) {
+        const faded = focus >= 0 && i !== focus && !near.has(i);
+        if (faded !== dim) continue;
+        const sx = X[i] * k + tx, sy = Y[i] * k + ty, r = radius(N[i]) * zoom;
+        ctx.moveTo(sx + r, sy);
+        if (N[i].kind === "dir") ctx.rect(sx - r, sy - r, r * 2, r * 2);
+        else ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+  for (const i of [selected, hover]) {
+    if (i < 0) continue;
+    ctx.strokeStyle = css("--ink"); ctx.lineWidth = 2; ctx.beginPath();
+    ctx.arc(X[i] * k + tx, Y[i] * k + ty, radius(N[i]) * zoom + 3, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  // labels: the focused neighbourhood, then the biggest nodes that fit
+  ctx.font = "11px system-ui, sans-serif"; ctx.textBaseline = "middle";
+  ctx.fillStyle = css("--ink");
+  const boxes = [];
+  const place = (i, force) => {
+    const sx = X[i] * k + tx, sy = Y[i] * k + ty;
+    if (sx < 0 || sy < 0 || sx > W || sy > H) return;
+    const text = N[i].label, w = ctx.measureText(text).width, r = radius(N[i]) * zoom;
+    const bx = sx + r + 4, by = sy - 7;
+    if (!force) for (const b of boxes) if (bx < b[0] + b[2] && bx + w > b[0] && by < b[1] + 14 && by + 14 > b[1]) return;
+    boxes.push([bx, by, w]);
+    ctx.fillText(text, bx, sy);
+  };
+  if (focus >= 0) { place(focus, true); for (const i of near) if (i !== focus) place(i, false); }
+  const budget = focus >= 0 ? 40 : 160;
+  if (!G.rank) G.rank = N.map((_, i) => i).sort((a, b) => radius(N[b]) + G.deg[b] * 0.2 - radius(N[a]) - G.deg[a] * 0.2);
+  let shown = 0;
+  ctx.globalAlpha = focus >= 0 ? 0.45 : 1;
+  for (const i of G.rank) {
+    if (shown >= budget) break;
+    if (radius(N[i]) * zoom * (N.length > 400 ? k : 1.4) < 5.5 && N.length > 60) continue;
+    if (focus >= 0 && (i === focus || near.has(i))) continue;
+    const before = boxes.length; place(i, false); if (boxes.length > before) shown++;
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ------------------------------------------------------------ interaction
+function pick(mx, my) {
+  if (!G.x) return -1;
+  const zoom = Math.max(0.6, Math.min(1.6, view.k));
+  let best = -1, bd = Infinity;
+  for (let i = 0; i < G.nodes.length; i++) {
+    const dx = G.x[i] * view.k + view.x - mx, dy = G.y[i] * view.k + view.y - my;
+    const r = radius(G.nodes[i]) * zoom + 4, d = dx * dx + dy * dy;
+    if (d < r * r && d < bd) { bd = d; best = i; }
+  }
+  return best;
+}
+function pos(ev) { const r = canvas.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; }
+
+canvas.addEventListener("pointerdown", (ev) => {
+  const [mx, my] = pos(ev);
+  dragNode = pick(mx, my); dragging = true; moved = false; last = [mx, my];
+  canvas.setPointerCapture(ev.pointerId); canvas.classList.add("drag");
+});
+canvas.addEventListener("pointermove", (ev) => {
+  const [mx, my] = pos(ev);
+  if (!dragging) {
+    const h = pick(mx, my);
+    if (h !== hover) { hover = h; canvas.style.cursor = h >= 0 ? "pointer" : "grab"; needsDraw = true; }
+    return;
+  }
+  const dx = mx - last[0], dy = my - last[1];
+  if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+  if (!moved) return;
+  autoFit = false;
+  if (dragNode >= 0) {
+    const wx = (mx - view.x) / view.k, wy = (my - view.y) / view.k;
+    G.x[dragNode] = wx; G.y[dragNode] = wy;
+    worker && worker.postMessage({ type: "pin", i: dragNode, x: wx, y: wy });
+  } else { view.x += dx; view.y += dy; }
+  last = [mx, my]; needsDraw = true;
+});
+canvas.addEventListener("pointerup", (ev) => {
+  canvas.classList.remove("drag");
+  if (dragNode >= 0 && moved) worker && worker.postMessage({ type: "unpin" });
+  if (!moved) select(dragNode);
+  dragging = false; dragNode = -1;
+});
+canvas.addEventListener("dblclick", (ev) => { const [mx, my] = pos(ev); const i = pick(mx, my); if (i >= 0) openNode(G.nodes[i]); });
+canvas.addEventListener("wheel", (ev) => {
+  ev.preventDefault(); autoFit = false;
+  const [mx, my] = pos(ev), f = Math.exp(-ev.deltaY * 0.0015), k = Math.max(0.03, Math.min(8, view.k * f));
+  view.x = mx - (mx - view.x) * (k / view.k); view.y = my - (my - view.y) * (k / view.k); view.k = k;
+  needsDraw = true;
+}, { passive: false });
+$("fit").onclick = () => { autoFit = false; fit(true); };
+
+// ----------------------------------------------------------------- panel
+const api = (path) => fetch(path).then((r) => r.ok || r.status === 400 || r.status === 404 ? r : Promise.reject(r.status));
+let panelSel = null, panelTab = "show";
+const TABS = { file: [["file", "outline"], ["deps", "depends on"], ["rdeps", "used by"], ["tests", "tests"]],
+               sym: [["show", "symbol"], ["source", "source"], ["refs", "refs"], ["callers", "callers"],
+                     ["callees", "callees"], ["impact", "impact"], ["tests", "tests"]] };
+
+function select(i) {
+  selected = i; needsDraw = true;
+  if (i < 0) return;
+  const v = G.nodes[i];
+  if (v.kind === "dir") { $("tabs").innerHTML = ""; $("detail").textContent = `${v.path}/\n${v.files} files, ${v.size} lines\n\nDouble-click to open this directory.`; return; }
+  const isFile = G.mode === "files" || v.kind === "file";
+  panel(isFile ? { type: "file", sel: v.path } : { type: "sym", sel: `${v.path}:${v.line}` });
+}
+
+function panel(target, tab) {
+  panelSel = target;
+  const tabs = TABS[target.type];
+  panelTab = tab && tabs.some((t) => t[0] === tab) ? tab : tabs[0][0];
+  const bar = $("tabs"); bar.innerHTML = "";
+  for (const [id, text] of tabs) {
+    const b = document.createElement("button");
+    b.textContent = text; b.className = id === panelTab ? "on" : "";
+    b.onclick = () => panel(target, id); bar.append(b);
+  }
+  const s = encodeURIComponent(target.sel);
+  const url = panelTab === "file" ? `/api/q?cmd=file&path=${s}`
+    : panelTab === "deps" ? `/api/q?cmd=deps&path=${s}`
+    : panelTab === "rdeps" ? `/api/q?cmd=deps&path=${s}&reverse=1`
+    : `/api/q?cmd=${panelTab}&selector=${s}&depth=${panelTab === "callers" || panelTab === "callees" ? 3 : ""}`.replace(/&depth=$/, "");
+  $("detail").textContent = "…";
+  api(url).then((r) => r.text()).then(render).catch((e) => { $("detail").textContent = "request failed: " + e; });
+}
+
+// Turn every `path:line` in the text into a link to that symbol.
+function render(text) {
+  const box = $("detail"); box.textContent = "";
+  const re = /([\w@.\-\/\\\[\]()]+\.[A-Za-z0-9]+):(\d+)/g;
+  let lastIdx = 0, m;
+  while ((m = re.exec(text))) {
+    box.append(text.slice(lastIdx, m.index));
+    const a = document.createElement("a");
+    a.textContent = m[0]; const sel = `${m[1]}:${m[2]}`;
+    a.onclick = () => go({ type: "ego", sel });
+    box.append(a); lastIdx = m.index + m[0].length;
+  }
+  box.append(text.slice(lastIdx));
+  box.scrollTop = 0;
+}
+
+// ------------------------------------------------------------ navigation
+function openNode(v) {
+  if (v.kind === "dir") go({ type: "files", focus: v.path });
+  else if (G.mode === "files" || v.kind === "file") go({ type: "ego", sel: v.path });
+  else go({ type: "ego", sel: `${v.path}:${v.line}` });
+}
+
+function go(state, replace) {
+  if (!replace) nav.push(state);
+  load(state);
+}
+
+function crumbs() {
+  const box = $("crumbs"); box.innerHTML = "";
+  nav.forEach((s, i) => {
+    if (i) { const sep = document.createElement("i"); sep.textContent = "›"; box.append(sep); }
+    const a = document.createElement("a");
+    a.textContent = s.type === "files" ? (s.focus || "repo") : (s.title || s.sel);
+    a.onclick = () => { nav = nav.slice(0, i + 1); load(s); };
+    box.append(a);
+  });
+  box.scrollLeft = box.scrollWidth;
+}
+
+function load(state, quiet) {
+  const tests = $("tests").checked ? 1 : 0;
+  const url = state.type === "files"
+    ? `/api/graph?focus=${encodeURIComponent(state.focus)}&tests=${tests}`
+    : `/api/ego?sel=${encodeURIComponent(state.sel)}&depth=${$("depth").value}`;
+  return api(url).then((r) => r.json()).then((g) => {
+    if (g.error) { $("detail").textContent = g.error; nav.pop(); crumbs(); return; }
+    if (state.type === "ego") state.title = g.focus;
+    crumbs();
+    if (quiet) { const sel = selected >= 0 ? key(G.nodes[selected]) : null; setGraph(g); if (sel) selected = G.nodes.findIndex((v) => key(v) === sel); }
+    else setGraph(g);
+    if (state.type === "ego" && !quiet) {
+      const isFile = !/:\d+$/.test(state.sel);
+      panel({ type: isFile ? "file" : "sym", sel: state.sel });
+      selected = G.nodes.findIndex((v) => v.root && (isFile || `${v.path}:${v.line}` === state.sel));
+    }
+    $("hint").textContent = g.mode === "files"
+      ? `${g.nodes.length} ${g.collapsed ? "directories/files" : "files"}, ${g.edges_total} links · double-click to open`
+      : `${g.nodes.length} symbols${g.capped ? " (capped)" : ""} · blue: outgoing, orange: incoming`;
+  });
+}
+
+$("tests").onchange = () => load(nav[nav.length - 1]);
+$("depth").onchange = () => { const s = nav[nav.length - 1]; if (s.type === "ego") load(s); };
+
+// ---------------------------------------------------------------- search
+let searchTimer = null, rows = [], rowOn = -1;
+const q = $("q"), results = $("results");
+function showRows() {
+  results.innerHTML = "";
+  rows.forEach((r, i) => {
+    const d = document.createElement("div");
+    d.className = i === rowOn ? "on" : "";
+    const b = document.createElement("b"); b.textContent = r.name;
+    const s = document.createElement("span"); s.textContent = `  ${r.kind} · ${r.path}:${r.line}`;
+    d.append(b, s); d.onmousedown = (ev) => { ev.preventDefault(); choose(i); };
+    results.append(d);
+  });
+  results.style.display = rows.length ? "block" : "none";
+}
+function choose(i) {
+  const r = rows[i]; if (!r) return;
+  results.style.display = "none"; q.blur();
+  go({ type: "ego", sel: r.kind === "file" ? r.path : r.sel });
+}
+q.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  const text = q.value.trim();
+  if (!text) { rows = []; showRows(); return; }
+  searchTimer = setTimeout(() => api(`/api/search?q=${encodeURIComponent(text)}`).then((r) => r.json()).then((list) => { rows = list; rowOn = 0; showRows(); }), 140);
+});
+q.addEventListener("keydown", (ev) => {
+  if (ev.key === "ArrowDown") { rowOn = Math.min(rows.length - 1, rowOn + 1); showRows(); ev.preventDefault(); }
+  else if (ev.key === "ArrowUp") { rowOn = Math.max(0, rowOn - 1); showRows(); ev.preventDefault(); }
+  else if (ev.key === "Enter") choose(Math.max(0, rowOn));
+  else if (ev.key === "Escape") { results.style.display = "none"; q.blur(); }
+});
+q.addEventListener("blur", () => setTimeout(() => (results.style.display = "none"), 120));
+q.addEventListener("focus", () => rows.length && showRows());
+window.addEventListener("keydown", (ev) => {
+  if (ev.key === "/" && document.activeElement !== q) { ev.preventDefault(); q.focus(); q.select(); }
+});
+
+// ------------------------------------------------------------------ boot
+function meta() {
+  return api("/api/meta").then((r) => r.json()).then((m) => {
+    $("meta").textContent = `${m.name} · ${m.files} files · ${m.symbols} symbols · ${m.edges} edges`;
+    document.title = `${m.name} · Graphinho`;
+    const changed = generation && m.generation !== generation;
+    generation = m.generation;
+    if (changed) load(nav[nav.length - 1], true);
+  }).catch(() => {});
+}
+window.addEventListener("resize", resize);
+new ResizeObserver(resize).observe(canvas);
+resize(); draw();
+meta().then(() => load(nav[0]));
+setInterval(meta, 3000);
+</script>
+</body>
+</html>

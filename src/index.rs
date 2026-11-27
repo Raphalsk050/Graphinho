@@ -233,12 +233,25 @@ fn load(root: &Path) -> Option<Snapshot> {
     (snap.version == SNAPSHOT_VERSION).then_some(snap)
 }
 
-/// Changes whenever the binary's version does, forcing a clean rebuild.
+/// Changes whenever the binary does, forcing a clean rebuild.
 fn tool_tag() -> u64 {
-    let mut h = rustc_hash::FxHasher::default();
-    std::hash::Hash::hash(env!("CARGO_PKG_VERSION"), &mut h);
-    std::hash::Hash::hash(&SNAPSHOT_VERSION, &mut h);
-    std::hash::Hasher::finish(&h)
+    static TAG: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *TAG.get_or_init(|| {
+        let mut h = rustc_hash::FxHasher::default();
+        std::hash::Hash::hash(env!("CARGO_PKG_VERSION"), &mut h);
+        std::hash::Hash::hash(&SNAPSHOT_VERSION, &mut h);
+        // A rebuilt binary may extract or resolve differently: never trust its predecessor's cache.
+        if let Some(meta) = std::env::current_exe().ok().and_then(|p| p.metadata().ok()) {
+            std::hash::Hash::hash(&meta.len(), &mut h);
+            if let Ok(d) = meta
+                .modified()
+                .map(|t| t.duration_since(UNIX_EPOCH).unwrap_or_default())
+            {
+                std::hash::Hash::hash(&d.as_nanos(), &mut h);
+            }
+        }
+        std::hash::Hasher::finish(&h)
+    })
 }
 
 impl Index {
@@ -255,8 +268,30 @@ impl Index {
                 return Ok((Index::assemble(root, snap), st));
             }
         }
-        let old = old.unwrap_or_default();
+        let idx = Index::update(root, old.unwrap_or_default(), &mut st)?;
+        Ok((idx, st))
+    }
 
+    /// Re-checks the files on disk and returns an up-to-date index, reusing
+    /// everything already in memory. For long-lived processes.
+    pub fn refresh(self) -> Result<(Index, Stats)> {
+        let mut st = Stats {
+            loaded: true,
+            ..Stats::default()
+        };
+        let root = self.root.clone();
+        let snap = Snapshot {
+            version: SNAPSHOT_VERSION,
+            files: self.files,
+            edges: self.edges,
+            by_name: self.by_name,
+            unresolved: self.unresolved,
+        };
+        let idx = Index::update(&root, snap, &mut st)?;
+        Ok((idx, st))
+    }
+
+    fn update(root: &Path, old: Snapshot, st: &mut Stats) -> Result<Index> {
         let t = Instant::now();
         let mut found = walk(root);
         found.par_sort_unstable_by(|a, b| a.path.cmp(&b.path));
@@ -266,26 +301,35 @@ impl Index {
 
         let t = Instant::now();
         // Both lists are sorted by path: merge them, reusing unchanged files.
-        let old_count = old.files.len();
         let mut old_iter = old.files.into_iter().peekable();
         let mut slots: Vec<Option<FileRec>> = Vec::with_capacity(found.len());
         let mut todo: Vec<usize> = Vec::new();
+        let mut removed = 0;
         for (i, f) in found.iter().enumerate() {
-            while old_iter.peek().is_some_and(|o| o.path.as_ref() < f.path.as_str()) {
-                old_iter.next();
-            }
-            let same = old_iter
+            while old_iter
                 .peek()
-                .is_some_and(|o| o.path == f.path && o.size == f.size && o.mtime == f.mtime);
-            if same {
-                slots.push(old_iter.next());
-            } else {
-                slots.push(None);
-                todo.push(i);
+                .is_some_and(|o| o.path.as_ref() < f.path.as_str())
+            {
+                old_iter.next();
+                removed += 1;
+            }
+            match old_iter.peek() {
+                Some(o) if o.path == f.path && o.size == f.size && o.mtime == f.mtime => {
+                    slots.push(old_iter.next());
+                }
+                Some(o) if o.path == f.path => {
+                    // Same file, new content.
+                    old_iter.next();
+                    slots.push(None);
+                    todo.push(i);
+                }
+                _ => {
+                    slots.push(None);
+                    todo.push(i);
+                }
             }
         }
-        let reused = found.len() - todo.len();
-        st.removed = old_count.saturating_sub(reused);
+        st.removed = removed + old_iter.count();
         st.parsed = todo.len();
 
         let parsed: Vec<(usize, FileRec)> = todo
@@ -307,7 +351,7 @@ impl Index {
                 by_name: old.by_name,
                 unresolved: old.unresolved,
             };
-            return Ok((Index::assemble(root, snap), st));
+            return Ok(Index::assemble(root, snap));
         }
 
         let t = Instant::now();
@@ -324,7 +368,7 @@ impl Index {
         let t = Instant::now();
         idx.save().context("writing the index")?;
         st.ms_save = t.elapsed().as_millis();
-        Ok((idx, st))
+        Ok(idx)
     }
 
     fn save(&self) -> Result<()> {
@@ -450,7 +494,9 @@ impl Index {
 
     /// Symbols whose name is exactly `name`.
     pub fn named(&self, name: &str) -> &[u32] {
-        let lo = self.by_name.partition_point(|&i| self.sym(i).name.as_ref() < name);
+        let lo = self
+            .by_name
+            .partition_point(|&i| self.sym(i).name.as_ref() < name);
         let hi = lo + self.by_name[lo..].partition_point(|&i| self.sym(i).name.as_ref() == name);
         &self.by_name[lo..hi]
     }

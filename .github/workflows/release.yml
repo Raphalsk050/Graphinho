@@ -1,0 +1,98 @@
+name: release
+
+# A release is cut whenever the version in Cargo.toml has no tag yet.
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"(.*)".*/\1/')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null 2>&1; then
+            echo "v$version already released"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Open draft release
+        if: steps.v.outputs.release == 'true'
+        run: |
+          gh release delete "v${{ steps.v.outputs.version }}" --yes 2>/dev/null || true
+          gh release create "v${{ steps.v.outputs.version }}" --draft --generate-notes \
+            --target "$GITHUB_SHA" --title "v${{ steps.v.outputs.version }}"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-latest, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup target add ${{ matrix.target }}
+      - name: musl tools
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package and upload
+        shell: bash
+        run: |
+          name="graphinho-${{ matrix.target }}"
+          bin="target/${{ matrix.target }}/release"
+          if [[ "${{ matrix.target }}" == *windows* ]]; then
+            (cd "$bin" && 7z a "$GITHUB_WORKSPACE/$name.zip" graphinho.exe)
+            asset="$name.zip"
+          else
+            tar -C "$bin" -czf "$name.tar.gz" graphinho
+            asset="$name.tar.gz"
+          fi
+          gh release upload "v${{ needs.plan.outputs.version }}" "$asset" --clobber
+
+  publish:
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.release == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish if at least one binary was built
+        run: |
+          tag="v${{ needs.plan.outputs.version }}"
+          count=$(gh release view "$tag" --json assets --jq '.assets | length')
+          if [ "$count" -eq 0 ]; then
+            echo "no binaries were built; leaving the release as a draft" >&2
+            exit 1
+          fi
+          gh release edit "$tag" --draft=false --latest

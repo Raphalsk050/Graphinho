@@ -101,7 +101,15 @@ fn kind_ok(ref_kind: RefKind, k: SymKind) -> bool {
     match ref_kind {
         RefKind::Call => matches!(
             k,
-            Function | Method | Constructor | Class | Struct | Macro | Variant | Variable | Constant
+            Function
+                | Method
+                | Constructor
+                | Class
+                | Struct
+                | Macro
+                | Variant
+                | Variable
+                | Constant
         ),
         RefKind::Macro => k == Macro,
         RefKind::New => matches!(
@@ -117,6 +125,109 @@ fn kind_ok(ref_kind: RefKind, k: SymKind) -> bool {
         RefKind::Import => false,
     }
 }
+
+/// Method names so common in standard libraries that, on a receiver of unknown
+/// type, a same-named method in the repo is almost never the target.
+const STD_METHODS: &[&str] = &[
+    "push",
+    "pop",
+    "len",
+    "get",
+    "set",
+    "insert",
+    "remove",
+    "clone",
+    "iter",
+    "iter_mut",
+    "map",
+    "filter",
+    "next",
+    "unwrap",
+    "expect",
+    "to_string",
+    "as_str",
+    "as_ref",
+    "as_mut",
+    "contains",
+    "extend",
+    "join",
+    "split",
+    "trim",
+    "is_empty",
+    "find",
+    "any",
+    "all",
+    "collect",
+    "into",
+    "keys",
+    "values",
+    "items",
+    "append",
+    "add",
+    "format",
+    "toString",
+    "equals",
+    "hashCode",
+    "forEach",
+    "then",
+    "catch",
+    "slice",
+    "concat",
+    "indexOf",
+    "sort",
+    "reverse",
+    "first",
+    "last",
+    "take",
+    "skip",
+    "zip",
+    "chain",
+    "cloned",
+    "copied",
+    "is_some",
+    "is_none",
+    "ok",
+    "err",
+    "unwrap_or",
+    "and_then",
+    "or_else",
+    "as_bytes",
+    "chars",
+    "bytes",
+    "lines",
+    "parse",
+    "eq",
+    "cmp",
+    "hash",
+    "fmt",
+    "min",
+    "max",
+    "sum",
+    "count",
+    "length",
+    "size",
+    "has",
+    "includes",
+    "startsWith",
+    "endsWith",
+    "starts_with",
+    "ends_with",
+    "replace",
+    "to_owned",
+    "into_iter",
+    "entry",
+    "or_default",
+    "push_str",
+    "truncate",
+    "clear",
+    "retain",
+    "dedup",
+    "lock",
+    "borrow",
+    "strip",
+    "lower",
+    "upper",
+];
 
 /// Languages where a bare `foo()` can be a method of the enclosing type.
 fn implicit_this(l: Lang) -> bool {
@@ -289,7 +400,13 @@ impl<'a> Ctx<'a> {
             ) && !sy.ty.is_empty()
                 && self.files[cf as usize].lang.family() == fam
                 && self.is_a(owner, self.container(cf, sy));
-            ok.then(|| if sy.ty == "Self" { owner_static(owner, sy) } else { sy.ty.as_ref() })
+            ok.then(|| {
+                if sy.ty == "Self" {
+                    owner_static(owner, sy)
+                } else {
+                    sy.ty.as_ref()
+                }
+            })
         })
     }
 
@@ -347,7 +464,10 @@ impl<'a> Ctx<'a> {
         if sy.kind.is_member() || !sy.scope.is_empty() {
             return true;
         }
-        sy.parent != NONE && self.files[f as usize].facts.symbols[sy.parent as usize].kind.is_type()
+        sy.parent != NONE
+            && self.files[f as usize].facts.symbols[sy.parent as usize]
+                .kind
+                .is_type()
     }
 
     // ------------------------------------------------------- file lookup
@@ -481,10 +601,11 @@ impl<'a> Ctx<'a> {
                         self.try_paths(stripped, &SUF)
                     })
                 } else {
-                    let (aliased, rest) = match module.strip_prefix("@/").or(module.strip_prefix("~/")) {
-                        Some(r) => (true, r),
-                        None => (false, module),
-                    };
+                    let (aliased, rest) =
+                        match module.strip_prefix("@/").or(module.strip_prefix("~/")) {
+                            Some(r) => (true, r),
+                            None => (false, module),
+                        };
                     let parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
                     if parts.len() >= 2 || aliased {
                         let mut with_index = parts.clone();
@@ -499,7 +620,10 @@ impl<'a> Ctx<'a> {
             }
             Lang::Python => {
                 let dots = module.bytes().take_while(|&b| b == b'.').count();
-                let rest: Vec<&str> = module[dots..].split('.').filter(|p| !p.is_empty()).collect();
+                let rest: Vec<&str> = module[dots..]
+                    .split('.')
+                    .filter(|p| !p.is_empty())
+                    .collect();
                 if dots > 0 {
                     let mut base = dir.to_string();
                     for _ in 1..dots {
@@ -697,7 +821,11 @@ impl<'a> Ctx<'a> {
             let (mods, per_name) = self.resolve_import(f, imp);
             let mut all = mods.clone();
             for (i, (name, alias)) in imp.names.iter().enumerate() {
-                let local: &str = if alias.is_empty() { name.as_ref() } else { alias.as_ref() };
+                let local: &str = if alias.is_empty() {
+                    name.as_ref()
+                } else {
+                    alias.as_ref()
+                };
                 if name.is_empty() {
                     if !local.is_empty() {
                         fc.modules.insert(local, mods.clone());
@@ -712,7 +840,8 @@ impl<'a> Ctx<'a> {
                         fc.names.insert(local, (name.as_ref(), Some(nf)));
                     }
                     None => {
-                        fc.names.insert(local, (name.as_ref(), mods.first().copied()));
+                        fc.names
+                            .insert(local, (name.as_ref(), mods.first().copied()));
                     }
                 }
             }
@@ -727,8 +856,7 @@ impl<'a> Ctx<'a> {
                 fc.modules.insert(tail, mods.clone());
             }
             let brings_names = imp.wildcard
-                || (imp.names.is_empty()
-                    && matches!(file.lang, Lang::C | Lang::Cpp | Lang::Ruby));
+                || (imp.names.is_empty() && matches!(file.lang, Lang::C | Lang::Cpp | Lang::Ruby));
             if brings_names {
                 fc.globbed.extend(mods.iter().copied());
             }
@@ -771,13 +899,7 @@ impl<'a> Ctx<'a> {
         ""
     }
 
-    fn resolve_ref(
-        &self,
-        f: u32,
-        fcs: &[FileCtx<'a>],
-        r: &'a RefSite,
-        out: &mut Vec<(u32, u8)>,
-    ) {
+    fn resolve_ref(&self, f: u32, fcs: &[FileCtx<'a>], r: &'a RefSite, out: &mut Vec<(u32, u8)>) {
         out.clear();
         let fc = &fcs[f as usize];
         let file = &self.files[f as usize];
@@ -848,6 +970,8 @@ impl<'a> Ctx<'a> {
         };
         let implicit = implicit_this(file.lang);
         let package = dir_is_package(file.lang);
+        // Linking by method name alone is pointless for names every library has.
+        let by_name_ok = !STD_METHODS.contains(&name);
         // `Foo::bar` / `Foo.bar` names a type or module, never a value receiver.
         let q_static = typed
             || qual.contains("::")
@@ -921,7 +1045,7 @@ impl<'a> Ctx<'a> {
                     0
                 }
             } else if q_unknown {
-                if member { 20 + near } else { 0 }
+                if member && by_name_ok { 20 + near } else { 0 }
             } else if !q_last.is_empty() {
                 if !cont.is_empty() && cont == q_last {
                     90 + near
@@ -933,7 +1057,7 @@ impl<'a> Ctx<'a> {
                     && (stem_of(cpath) == q_last || file_name(dir_of(cpath)) == q_last)
                 {
                     70 + near
-                } else if member && r.kind != RefKind::Use && !q_static {
+                } else if member && r.kind != RefKind::Use && !q_static && by_name_ok {
                     20 + near
                 } else {
                     0
@@ -981,8 +1105,8 @@ impl<'a> Ctx<'a> {
             _ if best > 10 => r.kind != RefKind::Use && winners <= 3,
             _ => {
                 // Unique in the whole repo, where the language allows unqualified reach.
-                let distinctive = name.len() >= 4
-                    && name.chars().any(|c| c.is_uppercase() || c == '_');
+                let distinctive =
+                    name.len() >= 4 && name.chars().any(|c| c.is_uppercase() || c == '_');
                 winners == 1
                     && (!qual.is_empty() || !strict_scope(file.lang))
                     && (r.kind != RefKind::Use || distinctive)
@@ -1052,7 +1176,9 @@ pub fn resolve(files: &mut [FileRec]) -> Resolved {
         let files_ref: &[FileRec] = files;
         let name_of = |id: u32| -> &str {
             let f = file_of[id as usize] as usize;
-            files_ref[f].facts.symbols[(id - base[f]) as usize].name.as_ref()
+            files_ref[f].facts.symbols[(id - base[f]) as usize]
+                .name
+                .as_ref()
         };
         by_name.par_sort_unstable_by(|&a, &b| name_of(a).cmp(name_of(b)).then(a.cmp(&b)));
     }

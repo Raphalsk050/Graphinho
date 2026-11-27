@@ -1,9 +1,13 @@
 mod extract;
 mod index;
+mod init;
 mod lang;
+mod live;
+mod mcp;
 mod model;
 mod query;
 mod resolve;
+mod serve;
 #[cfg(test)]
 mod tests;
 
@@ -117,6 +121,31 @@ enum Cmd {
     },
     /// Index counters
     Stats,
+    /// Open the graph explorer in the browser
+    #[command(alias = "ui")]
+    Serve {
+        #[arg(long, short, default_value_t = 7878)]
+        port: u16,
+        /// Do not open the browser
+        #[arg(long)]
+        no_open: bool,
+        /// Serve the page from this file instead of the embedded one (UI development)
+        #[arg(long, hide = true)]
+        ui_file: Option<PathBuf>,
+    },
+    /// Run as an MCP server on stdio (tools for agents, index kept in memory)
+    Mcp,
+    /// Set this repository up for agents: AGENTS.md section, skill, optional MCP config
+    Init {
+        /// Also register the MCP server in .mcp.json
+        #[arg(long)]
+        mcp: bool,
+        /// Do not write the skill file
+        #[arg(long)]
+        no_skill: bool,
+    },
+    /// Print the agent guide (what `init` writes)
+    Guide,
     /// Check that every language grammar matches the extractor
     Doctor,
     #[command(hide = true)]
@@ -162,7 +191,14 @@ fn run(cli: Cli) -> Result<String> {
         if cli.timing {
             eprintln!(
                 "index: {} files, parsed {}, removed {} | load {}ms walk {}ms parse {}ms resolve {}ms save {}ms",
-                st.files, st.parsed, st.removed, st.ms_load, st.ms_walk, st.ms_parse, st.ms_resolve, st.ms_save
+                st.files,
+                st.parsed,
+                st.removed,
+                st.ms_load,
+                st.ms_walk,
+                st.ms_parse,
+                st.ms_resolve,
+                st.ms_save
             );
         }
         Ok(idx)
@@ -240,6 +276,30 @@ fn run(cli: Cli) -> Result<String> {
         Cmd::Path { from, to } => query::path(&open(cli.frozen)?, &from, &to),
         Cmd::Changed { base } => query::changed(&open(cli.frozen)?, &base, &o),
         Cmd::Stats => query::stats(&open(cli.frozen)?),
+        Cmd::Serve {
+            port,
+            no_open,
+            ui_file,
+        } => {
+            serve::serve(root, port, !no_open, ui_file)?;
+            String::new()
+        }
+        Cmd::Mcp => {
+            mcp::serve(root)?;
+            String::new()
+        }
+        Cmd::Init { mcp, no_skill } => {
+            let log = init::init(&root, mcp, !no_skill)?;
+            let (idx, st) = Index::open(&root, false)?;
+            format!(
+                "graphinho is set up in {}\n{log}  indexed {} files, {} symbols\n\
+                 Agents will find the instructions in AGENTS.md. Try: graphinho overview\n",
+                root.display(),
+                st.files,
+                idx.sym_count() - idx.files.len()
+            )
+        }
+        Cmd::Guide => init::GUIDE.to_string(),
         Cmd::Doctor => {
             let problems = lang::spec_problems();
             if problems.is_empty() {

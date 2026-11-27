@@ -366,7 +366,8 @@ fn build(lang: Lang) -> LangTable {
             let mut found = false;
             for id in 0..count {
                 let id16 = id as u16;
-                if language.node_kind_is_named(id16) && language.node_kind_for_id(id16) == Some(name)
+                if language.node_kind_is_named(id16)
+                    && language.node_kind_for_id(id16) == Some(name)
                 {
                     roles[id] = role;
                     found = true;

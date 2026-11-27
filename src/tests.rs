@@ -121,7 +121,11 @@ fn calls_resolve_within_and_across_scopes() {
     assert!(callers(jfind).contains(&"Repo::findsUser".to_string()));
     // receiver typed by its parameter in Go
     let serve = find("Serve", SymKind::Method, "server.go");
-    assert!(callers(serve).contains(&"Server::Start".to_string()), "{:?}", callers(serve));
+    assert!(
+        callers(serve).contains(&"Server::Start".to_string()),
+        "{:?}",
+        callers(serve)
+    );
     // out-of-line C++ method calling a free function declared in the header
     let helper = find("helper", SymKind::Function, "engine.cpp");
     assert!(callers(helper).contains(&"eng::Engine::run".to_string()));
@@ -131,16 +135,33 @@ fn calls_resolve_within_and_across_scopes() {
 fn same_name_in_other_languages_is_not_linked() {
     let ts = find("helper", SymKind::Function, "app.ts");
     for c in callers(ts) {
-        assert!(!c.contains("Engine"), "C++ caller leaked into TS symbol: {c}");
+        assert!(
+            !c.contains("Engine"),
+            "C++ caller leaked into TS symbol: {c}"
+        );
     }
 }
 
 #[test]
 fn tests_are_found_through_the_graph() {
     let i = idx();
-    let out = query::tests(i, "Circle::new", &Opts { depth: 4, ..Opts::default() });
+    let out = query::tests(
+        i,
+        "Circle::new",
+        &Opts {
+            depth: 4,
+            ..Opts::default()
+        },
+    );
     assert!(out.contains("area_works"), "{out}");
-    let out = query::tests(i, "app.ts:helper", &Opts { depth: 4, ..Opts::default() });
+    let out = query::tests(
+        i,
+        "app.ts:helper",
+        &Opts {
+            depth: 4,
+            ..Opts::default()
+        },
+    );
     assert!(out.contains("renders"), "{out}");
 }
 

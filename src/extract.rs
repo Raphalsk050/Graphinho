@@ -29,9 +29,30 @@ const OBJ_FIELDS: [&str; 10] = [
 const WRAP_FIELDS: [&str; 3] = ["function", "type", "constructor"];
 /// Generic containers that are transparent for method calls on their content.
 const WRAPPERS: [&str; 24] = [
-    "Box", "Arc", "Rc", "Option", "RefCell", "Mutex", "RwLock", "Cell", "Pin", "Promise",
-    "Optional", "Readonly", "Partial", "Awaited", "unique_ptr", "shared_ptr", "Ref", "RefMut",
-    "Result", "Task", "Future", "Weak", "OnceCell", "OnceLock",
+    "Box",
+    "Arc",
+    "Rc",
+    "Option",
+    "RefCell",
+    "Mutex",
+    "RwLock",
+    "Cell",
+    "Pin",
+    "Promise",
+    "Optional",
+    "Readonly",
+    "Partial",
+    "Awaited",
+    "unique_ptr",
+    "shared_ptr",
+    "Ref",
+    "RefMut",
+    "Result",
+    "Task",
+    "Future",
+    "Weak",
+    "OnceCell",
+    "OnceLock",
 ];
 
 /// Reduces a type expression to the name of the type that receives method calls.
@@ -48,8 +69,19 @@ pub fn type_from_text(text: &str) -> String {
                 t = rest.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_');
             }
             for kw in [
-                "mut ", "const ", "dyn ", "impl ", "struct ", "class ", "enum ", "readonly ",
-                "final ", "volatile ", "static ", "unsigned ", "typename ",
+                "mut ",
+                "const ",
+                "dyn ",
+                "impl ",
+                "struct ",
+                "class ",
+                "enum ",
+                "readonly ",
+                "final ",
+                "volatile ",
+                "static ",
+                "unsigned ",
+                "typename ",
             ] {
                 if let Some(rest) = t.strip_prefix(kw) {
                     t = rest;
@@ -94,7 +126,9 @@ pub fn extract(path: &str, lang: Lang, src: &str) -> (FileFacts, u32) {
         let slot = &mut p[lang as usize];
         if slot.is_none() {
             let mut parser = Parser::new();
-            parser.set_language(&table.language).expect("grammar ABI mismatch");
+            parser
+                .set_language(&table.language)
+                .expect("grammar ABI mismatch");
             *slot = Some(parser);
         }
         slot.as_mut().unwrap().parse(src, Option::None)
@@ -394,7 +428,10 @@ impl<'a> Extractor<'a> {
                     };
                     name_node = inner;
                 }
-                "mut_pattern" | "pointer_declarator" | "reference_declarator" | "expression_list" => {
+                "mut_pattern"
+                | "pointer_declarator"
+                | "reference_declarator"
+                | "expression_list" => {
                     if name_node.named_child_count() != 1 {
                         return;
                     }
@@ -444,8 +481,12 @@ impl<'a> Extractor<'a> {
         let mut v = v;
         for _ in 0..4 {
             match v.kind() {
-                "try_expression" | "await_expression" | "parenthesized_expression"
-                | "unary_expression" | "reference_expression" | "expression_list"
+                "try_expression"
+                | "await_expression"
+                | "parenthesized_expression"
+                | "unary_expression"
+                | "reference_expression"
+                | "expression_list"
                 | "pointer_expression" => match v.named_child(0) {
                     Some(inner) => v = inner,
                     Option::None => return String::new(),
@@ -486,6 +527,14 @@ impl<'a> Extractor<'a> {
                         .rsplit('.')
                         .next()
                         .unwrap_or("");
+                    // A copy has the type of what it copies.
+                    if matches!(name, "clone" | "to_owned" | "copy" | "dup" | "cloned")
+                        && qual != "?"
+                        && !qual.contains(['.', ':'])
+                        && upper(&qual)
+                    {
+                        return qual.to_string();
+                    }
                     let ctor = matches!(name, "new" | "default" | "create" | "instance" | "open")
                         || name.starts_with("from")
                         || name.starts_with("with_")
@@ -646,8 +695,7 @@ impl<'a> Extractor<'a> {
 
     fn heritage(&mut self, n: Node<'a>, kind: RefKind, top: bool) {
         let k = n.kind();
-        if !top
-            && (k.contains("argument") || matches!(k, "access_specifier" | "keyword_argument"))
+        if !top && (k.contains("argument") || matches!(k, "access_specifier" | "keyword_argument"))
         {
             return;
         }
@@ -1251,8 +1299,14 @@ impl<'a> Extractor<'a> {
                 self.add_import(&module, vec![], line, true);
             }
             "use_as_clause" => {
-                let path = n.child_by_field_name("path").map(|p| self.text(p)).unwrap_or("");
-                let alias = n.child_by_field_name("alias").map(|p| self.text(p)).unwrap_or("");
+                let path = n
+                    .child_by_field_name("path")
+                    .map(|p| self.text(p))
+                    .unwrap_or("");
+                let alias = n
+                    .child_by_field_name("alias")
+                    .map(|p| self.text(p))
+                    .unwrap_or("");
                 let full = join(prefix, path);
                 self.rust_use_leaf(&full, alias, line);
             }
@@ -1268,9 +1322,7 @@ impl<'a> Extractor<'a> {
         // `use a::b::{self}` names the module `b` itself.
         let full = full.strip_suffix("::self").unwrap_or(&full);
         match full.rsplit_once("::") {
-            Some((module, name)) => {
-                self.add_import(module, vec![(s(name), s(alias))], line, false)
-            }
+            Some((module, name)) => self.add_import(module, vec![(s(name), s(alias))], line, false),
             Option::None => self.add_import(full, vec![], line, false),
         }
     }
@@ -1284,9 +1336,9 @@ impl<'a> Extractor<'a> {
                 "identifier" => {
                     let name = self.text(*k);
                     let prev = if i > 0 { kids[i - 1].kind() } else { "" };
-                    let is_call = kids
-                        .get(i + 1)
-                        .is_some_and(|x| x.kind() == "token_tree" && self.text(*x).starts_with('('));
+                    let is_call = kids.get(i + 1).is_some_and(|x| {
+                        x.kind() == "token_tree" && self.text(*x).starts_with('(')
+                    });
                     let qual = if prev == "::" && i >= 2 {
                         s(self.text(kids[i - 2]))
                     } else if prev == "." {
@@ -1379,8 +1431,14 @@ impl<'a> Extractor<'a> {
                     self.add_import(&m, vec![], line, false);
                 }
                 "aliased_import" => {
-                    let m = k.child_by_field_name("name").map(|x| self.text(x)).unwrap_or("");
-                    let a = k.child_by_field_name("alias").map(|x| self.text(x)).unwrap_or("");
+                    let m = k
+                        .child_by_field_name("name")
+                        .map(|x| self.text(x))
+                        .unwrap_or("");
+                    let a = k
+                        .child_by_field_name("alias")
+                        .map(|x| self.text(x))
+                        .unwrap_or("");
                     let m = m.to_string();
                     self.add_import(&m, vec![(EMPTY, s(a))], line, false);
                 }
@@ -1394,7 +1452,11 @@ impl<'a> Extractor<'a> {
         let Some(module) = n.child_by_field_name("module_name") else {
             return;
         };
-        let module_text: String = self.text(module).chars().filter(|c| !c.is_whitespace()).collect();
+        let module_text: String = self
+            .text(module)
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
         let mut names = Vec::new();
         let mut wildcard = false;
         let mut c = n.walk();
@@ -1406,8 +1468,14 @@ impl<'a> Extractor<'a> {
             match k.kind() {
                 "dotted_name" => names.push((s(self.text(k)), EMPTY)),
                 "aliased_import" => {
-                    let m = k.child_by_field_name("name").map(|x| self.text(x)).unwrap_or("");
-                    let a = k.child_by_field_name("alias").map(|x| self.text(x)).unwrap_or("");
+                    let m = k
+                        .child_by_field_name("name")
+                        .map(|x| self.text(x))
+                        .unwrap_or("");
+                    let a = k
+                        .child_by_field_name("alias")
+                        .map(|x| self.text(x))
+                        .unwrap_or("");
                     names.push((s(m), s(a)));
                 }
                 "wildcard_import" => wildcard = true,
@@ -1436,9 +1504,10 @@ impl<'a> Extractor<'a> {
                         for ch in name_node.named_children(&mut c) {
                             let t = match ch.kind() {
                                 "shorthand_property_identifier_pattern" => self.text(ch),
-                                "pair_pattern" => {
-                                    ch.child_by_field_name("key").map(|k| self.text(k)).unwrap_or("")
-                                }
+                                "pair_pattern" => ch
+                                    .child_by_field_name("key")
+                                    .map(|k| self.text(k))
+                                    .unwrap_or(""),
                                 _ => "",
                             };
                             if !t.is_empty() {
@@ -1470,7 +1539,14 @@ impl<'a> Extractor<'a> {
             let idx = self.push(n, name, SymKind::Function, EMPTY, Some(sig), 0);
             self.enter(idx, n, name_node.id());
         } else if vkind == "class" {
-            let idx = self.push(n, name, SymKind::Class, EMPTY, Some(format!("class {name}")), 0);
+            let idx = self.push(
+                n,
+                name,
+                SymKind::Class,
+                EMPTY,
+                Some(format!("class {name}")),
+                0,
+            );
             self.enter(idx, n, name_node.id());
         } else if top {
             let is_const = n
@@ -1509,10 +1585,14 @@ impl<'a> Extractor<'a> {
             return self.children(n);
         };
         let value = n.child_by_field_name("value");
-        let is_fn = value.is_some_and(|v| matches!(v.kind(), "arrow_function" | "function_expression"));
+        let is_fn =
+            value.is_some_and(|v| matches!(v.kind(), "arrow_function" | "function_expression"));
         let name = self.text(name_node);
         let (kind, sig) = if is_fn {
-            let end = value.unwrap().child_by_field_name("body").map(|b| b.start_byte());
+            let end = value
+                .unwrap()
+                .child_by_field_name("body")
+                .map(|b| b.start_byte());
             (SymKind::Method, self.signature(n, end))
         } else {
             (
@@ -1542,8 +1622,16 @@ impl<'a> Extractor<'a> {
         if ftext.len() < 24
             && matches!(
                 head,
-                "describe" | "it" | "test" | "suite" | "context" | "specify" | "fdescribe" | "fit"
-                    | "xdescribe" | "xit"
+                "describe"
+                    | "it"
+                    | "test"
+                    | "suite"
+                    | "context"
+                    | "specify"
+                    | "fdescribe"
+                    | "fit"
+                    | "xdescribe"
+                    | "xit"
             )
         {
             if let Some(a) = first {
@@ -1580,8 +1668,14 @@ impl<'a> Extractor<'a> {
                         }
                     }
                     "import_specifier" | "export_specifier" => {
-                        let nm = ch.child_by_field_name("name").map(|k| self.text(k)).unwrap_or("");
-                        let al = ch.child_by_field_name("alias").map(|k| self.text(k)).unwrap_or("");
+                        let nm = ch
+                            .child_by_field_name("name")
+                            .map(|k| self.text(k))
+                            .unwrap_or("");
+                        let al = ch
+                            .child_by_field_name("alias")
+                            .map(|k| self.text(k))
+                            .unwrap_or("");
                         names.push((s(nm), s(al)));
                     }
                     _ => {}
@@ -1633,7 +1727,10 @@ impl<'a> Extractor<'a> {
             ),
         };
         // Doc comments sit in front of the enclosing `type` declaration.
-        let anchor = n.parent().filter(|p| p.named_child_count() == 1).unwrap_or(n);
+        let anchor = n
+            .parent()
+            .filter(|p| p.named_child_count() == 1)
+            .unwrap_or(n);
         let idx = self.push(anchor, name, kind, EMPTY, Some(sig), 0);
         self.enter(idx, n, name_node.id());
     }
@@ -1648,7 +1745,11 @@ impl<'a> Extractor<'a> {
         } else {
             SymKind::Variable
         };
-        let prefix = if kind == SymKind::Constant { "const" } else { "var" };
+        let prefix = if kind == SymKind::Constant {
+            "const"
+        } else {
+            "var"
+        };
         let sig = format!("{prefix} {}", collapse(self.text(n), 120));
         let mut first = Option::None;
         let mut c = n.walk();
@@ -1658,7 +1759,10 @@ impl<'a> Extractor<'a> {
             if name == "_" {
                 continue;
             }
-            let anchor = n.parent().filter(|p| p.named_child_count() == 1).unwrap_or(n);
+            let anchor = n
+                .parent()
+                .filter(|p| p.named_child_count() == 1)
+                .unwrap_or(n);
             let idx = self.push(anchor, name, kind, EMPTY, Some(sig.clone()), 0);
             first.get_or_insert(idx);
         }
@@ -1710,12 +1814,12 @@ impl<'a> Extractor<'a> {
         let mut first = Option::None;
         for nm in found {
             let name = self.text(nm);
-            let kind = if sig.contains("const ") || (sig.contains("static") && sig.contains("final"))
-            {
-                SymKind::Constant
-            } else {
-                SymKind::Field
-            };
+            let kind =
+                if sig.contains("const ") || (sig.contains("static") && sig.contains("final")) {
+                    SymKind::Constant
+                } else {
+                    SymKind::Field
+                };
             let idx = self.push(n, name, kind, EMPTY, Some(sig.clone()), 0);
             first.get_or_insert(idx);
         }
@@ -1863,7 +1967,11 @@ impl<'a> Extractor<'a> {
                 } else {
                     SymKind::Variable
                 };
-                let extra = if sig.starts_with("extern") { flags::DECL } else { 0 };
+                let extra = if sig.starts_with("extern") {
+                    flags::DECL
+                } else {
+                    0
+                };
                 let idx = self.push(n, name, kind, EMPTY, Some(sig), extra);
                 self.enter(idx, n, nm.id());
             }
@@ -1924,7 +2032,10 @@ impl<'a> Extractor<'a> {
     // ---------------------------------------------------------------- ruby
 
     fn ruby_call(&mut self, n: Node<'a>) {
-        let method = n.child_by_field_name("method").map(|m| self.text(m)).unwrap_or("");
+        let method = n
+            .child_by_field_name("method")
+            .map(|m| self.text(m))
+            .unwrap_or("");
         let receiver = n.child_by_field_name("receiver");
         let args = n.child_by_field_name("arguments");
         let first = args.and_then(|a| a.named_child(0));

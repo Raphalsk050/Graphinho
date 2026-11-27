@@ -77,8 +77,11 @@ fn decl(sy: &SymDef) -> String {
     }
     let self_describing = sy.kind.is_callable() && sy.kind != SymKind::Test
         || (sy.kind.is_type() && sy.kind != SymKind::TypeAlias)
-        || matches!(sy.kind, SymKind::Module | SymKind::Namespace | SymKind::Macro);
-    if self_describing {
+        || matches!(
+            sy.kind,
+            SymKind::Module | SymKind::Namespace | SymKind::Macro
+        );
+    if self_describing || sy.sig.starts_with(sy.kind.name()) {
         sy.sig.to_string()
     } else {
         format!("{} {}", sy.kind.name(), sy.sig)
@@ -131,7 +134,13 @@ fn sym_at(idx: &Index, f: u32, line: u32) -> u32 {
     let b = idx.base[f as usize];
     let mut best = b;
     let mut best_span = u32::MAX;
-    for (i, sy) in idx.files[f as usize].facts.symbols.iter().enumerate().skip(1) {
+    for (i, sy) in idx.files[f as usize]
+        .facts
+        .symbols
+        .iter()
+        .enumerate()
+        .skip(1)
+    {
         if sy.line <= line && line <= sy.end_line {
             let span = sy.end_line - sy.line;
             if span <= best_span {
@@ -214,8 +223,8 @@ fn primary(idx: &Index, m: &[u32]) -> (Vec<u32>, Vec<u32>) {
                 && idx.container(id) == idx.container(head)
                 && (f.path == hf.path || (sy.flags ^ hs.flags) & flags::DECL != 0));
         // Impl blocks and constructors are part of the type, not other matches.
-        let part = sy.kind == SymKind::Impl
-            || (sy.kind == SymKind::Constructor && hs.kind.is_type());
+        let part =
+            sy.kind == SymKind::Impl || (sy.kind == SymKind::Constructor && hs.kind.is_type());
         if twin {
             same.push(id);
         } else if !part {
@@ -229,7 +238,11 @@ fn also_named(idx: &Index, sel: &str, rest: &[u32], s: &mut String) {
     if rest.is_empty() {
         return;
     }
-    let _ = writeln!(s, "also named '{sel}' ({}): use path:line to pick one", rest.len());
+    let _ = writeln!(
+        s,
+        "also named '{sel}' ({}): use path:line to pick one",
+        rest.len()
+    );
     for &x in rest.iter().take(10) {
         let _ = writeln!(s, "  {}", line1(idx, x));
     }
@@ -296,7 +309,8 @@ fn members(idx: &Index, id: u32) -> Vec<u32> {
             let src = idx.sym(e.from);
             if src.kind == SymKind::Impl && src.name == sy.name {
                 out.extend(idx.children(e.from));
-            } else if !src.scope.is_empty() && src.scope.rsplit("::").next() == Some(sy.name.as_ref())
+            } else if !src.scope.is_empty()
+                && src.scope.rsplit("::").next() == Some(sy.name.as_ref())
             {
                 out.push(e.from);
             }
@@ -532,7 +546,8 @@ fn overriders(idx: &Index, id: u32) -> Vec<u32> {
         let mut next = Vec::new();
         for t in types {
             for e in idx.inc(t) {
-                if !matches!(e.kind, RefKind::Extends | RefKind::Implements) || !seen.insert(e.from) {
+                if !matches!(e.kind, RefKind::Extends | RefKind::Implements) || !seen.insert(e.from)
+                {
                     continue;
                 }
                 for m in idx.children(e.from) {
@@ -571,9 +586,11 @@ fn targets_of(idx: &Index, id: u32) -> Vec<u32> {
         let f = idx.file_of[id as usize];
         v.extend(idx.base[f as usize] + 1..idx.base[f as usize + 1]);
     } else if sy.kind.is_type() {
-        v.extend(members(idx, id).into_iter().filter(|&m| {
-            matches!(idx.sym(m).kind, SymKind::Constructor)
-        }));
+        v.extend(
+            members(idx, id)
+                .into_iter()
+                .filter(|&m| matches!(idx.sym(m).kind, SymKind::Constructor)),
+        );
     } else if sy.kind.is_callable() {
         // A call through the base type may land here.
         v.extend(overridden(idx, id));
@@ -582,6 +599,15 @@ fn targets_of(idx: &Index, id: u32) -> Vec<u32> {
 }
 
 // ----------------------------------------------------------------- commands
+
+/// Ranked symbol ids for a query, for callers that format results themselves.
+pub fn search_ids(idx: &Index, query: &str, o: &Opts) -> Vec<u32> {
+    ranked_search(idx, query, o)
+        .into_iter()
+        .take(o.limit)
+        .map(|x| x.0)
+        .collect()
+}
 
 pub fn search(idx: &Index, query: &str, o: &Opts) -> String {
     let hits = ranked_search(idx, query, o);
@@ -598,7 +624,11 @@ pub fn search(idx: &Index, query: &str, o: &Opts) -> String {
         s.push('\n');
     }
     if hits.len() > o.limit {
-        let _ = writeln!(s, "(+{} more; narrow with --kind / --path or raise --limit)", hits.len() - o.limit);
+        let _ = writeln!(
+            s,
+            "(+{} more; narrow with --kind / --path or raise --limit)",
+            hits.len() - o.limit
+        );
     }
     s
 }
@@ -773,10 +803,18 @@ fn source_of(idx: &Index, id: u32, cap: usize, src: &mut Sources) -> String {
     let (a, b) = (sy.line as usize, (sy.end_line as usize).min(lines.len()));
     let mut s = format!("--- {}:{}-{}\n", idx.files[f as usize].path, a, b);
     for n in a..=b.min(a + cap - 1) {
-        let _ = writeln!(s, "{n:>5}  {}", lines.get(n - 1).map(|l| l.as_str()).unwrap_or(""));
+        let _ = writeln!(
+            s,
+            "{n:>5}  {}",
+            lines.get(n - 1).map(|l| l.as_str()).unwrap_or("")
+        );
     }
     if b >= a + cap {
-        let _ = writeln!(s, "  ... ({} more lines, use --limit to raise)", b + 1 - a - cap);
+        let _ = writeln!(
+            s,
+            "  ... ({} more lines, use --limit to raise)",
+            b + 1 - a - cap
+        );
     }
     s
 }
@@ -787,7 +825,11 @@ pub fn source(idx: &Index, sel: &str, o: &Opts) -> String {
         return no_match(idx, sel);
     }
     let mut src = Sources::default();
-    let cap = if o.limit == Opts::default().limit { 400 } else { o.limit };
+    let cap = if o.limit == Opts::default().limit {
+        400
+    } else {
+        o.limit
+    };
     let mut s = String::new();
     for &id in m.iter().take(if m.len() <= 3 { 3 } else { 1 }) {
         let _ = writeln!(s, "{}", line1(idx, id));
@@ -922,7 +964,16 @@ pub fn calls(idx: &Index, sel: &str, up: bool, o: &Opts) -> String {
             }
         }
     }
-    rec(idx, root, up, 1, o.depth.max(1), &mut seen, &mut budget, &mut s);
+    rec(
+        idx,
+        root,
+        up,
+        1,
+        o.depth.max(1),
+        &mut seen,
+        &mut budget,
+        &mut s,
+    );
     if s.lines().count() == 1 {
         let _ = writeln!(s, "  (no {} found)", if up { "callers" } else { "callees" });
     }
@@ -983,7 +1034,11 @@ pub fn file_outline(idx: &Index, f: u32, o: &Opts) -> String {
     let cap = o.limit.max(200);
     for (i, sy) in file.facts.symbols.iter().enumerate().skip(1) {
         if i > cap {
-            let _ = writeln!(s, "  (+{} more; raise --limit)", file.facts.symbols.len() - i);
+            let _ = writeln!(
+                s,
+                "  (+{} more; raise --limit)",
+                file.facts.symbols.len() - i
+            );
             break;
         }
         let mut depth = 0;
@@ -1141,8 +1196,14 @@ pub fn impact(idx: &Index, sel: &str, o: &Opts) -> String {
         let _ = writeln!(s, "{}", line1(idx, r));
     }
     let code: Vec<&(u32, usize)> = dep.iter().filter(|(id, _)| !is_test(idx, *id)).collect();
-    let tests: Vec<&(u32, usize)> = dep.iter().filter(|(id, _)| is_test_case(idx, *id)).collect();
-    let files: FxHashSet<u32> = code.iter().map(|(id, _)| idx.file_of[*id as usize]).collect();
+    let tests: Vec<&(u32, usize)> = dep
+        .iter()
+        .filter(|(id, _)| is_test_case(idx, *id))
+        .collect();
+    let files: FxHashSet<u32> = code
+        .iter()
+        .map(|(id, _)| idx.file_of[*id as usize])
+        .collect();
     let _ = writeln!(
         s,
         "impact within {} hops: {} symbols in {} files, {} tests",
@@ -1161,7 +1222,13 @@ pub fn impact(idx: &Index, sel: &str, o: &Opts) -> String {
             _ => by_file.push((f, vec![(id, d)])),
         }
     }
-    by_file.sort_by_key(|(f, v)| (v.iter().map(|x| x.1).min().unwrap_or(9), std::cmp::Reverse(v.len()), *f));
+    by_file.sort_by_key(|(f, v)| {
+        (
+            v.iter().map(|x| x.1).min().unwrap_or(9),
+            std::cmp::Reverse(v.len()),
+            *f,
+        )
+    });
     let mut budget = o.limit.max(60);
     for (f, v) in &by_file {
         if budget == 0 {
@@ -1178,7 +1245,13 @@ pub fn impact(idx: &Index, sel: &str, o: &Opts) -> String {
             if sy.kind == SymKind::File {
                 let _ = writeln!(s, "  d{d} (file-level code)");
             } else {
-                let _ = writeln!(s, "  d{d} {} {}:{}", sy.kind.name(), idx.qualified(*id), sy.line);
+                let _ = writeln!(
+                    s,
+                    "  d{d} {} {}:{}",
+                    sy.kind.name(),
+                    idx.qualified(*id),
+                    sy.line
+                );
             }
         }
         if v.len() > 12 {
@@ -1222,12 +1295,22 @@ pub fn tests(idx: &Index, sel: &str, o: &Opts) -> String {
         tf.sort_unstable();
         tf.dedup();
         if !tf.is_empty() {
-            let _ = writeln!(s, "  test files importing {}: {}", idx.files[f as usize].path, tf.join(", "));
+            let _ = writeln!(
+                s,
+                "  test files importing {}: {}",
+                idx.files[f as usize].path,
+                tf.join(", ")
+            );
         }
         return s;
     }
     let files: FxHashSet<u32> = found.iter().map(|x| idx.file_of[x.0 as usize]).collect();
-    let _ = writeln!(s, "{} tests in {} files (d = call distance):", found.len(), files.len());
+    let _ = writeln!(
+        s,
+        "{} tests in {} files (d = call distance):",
+        found.len(),
+        files.len()
+    );
     for (id, d) in found.iter().take(o.limit.max(40)) {
         let _ = writeln!(s, "  d{d} {}  {}", label(idx, *id), loc(idx, *id));
     }
@@ -1239,7 +1322,10 @@ pub fn tests(idx: &Index, sel: &str, o: &Opts) -> String {
 
 /// Feature lookup: seeds from a text query, grown along the graph, grouped by file.
 pub fn context(idx: &Index, query: &str, o: &Opts) -> String {
-    let mut so = Opts { include_tests: false, ..Opts::default() };
+    let mut so = Opts {
+        include_tests: false,
+        ..Opts::default()
+    };
     so.path = o.path.clone();
     let hits = ranked_search(idx, query, &so);
     if hits.is_empty() {
@@ -1296,7 +1382,11 @@ pub fn context(idx: &Index, query: &str, o: &Opts) -> String {
     let mut files: Vec<(u32, (f32, Vec<(u32, f32)>))> = by_file.into_iter().collect();
     files.sort_by(|a, b| b.1.0.partial_cmp(&a.1.0).unwrap().then(a.0.cmp(&b.0)));
 
-    let mut s = format!("context for '{query}': {} symbols in {} files (* = direct match)\n", all.len(), files.len());
+    let mut s = format!(
+        "context for '{query}': {} symbols in {} files (* = direct match)\n",
+        all.len(),
+        files.len()
+    );
     for (f, (_, syms)) in &mut files {
         let file = &idx.files[*f as usize];
         let _ = writeln!(s, "{}  ({} lines)", file.path, file.lines);
@@ -1401,21 +1491,28 @@ pub fn path(idx: &Index, a: &str, b: &str) -> String {
             chain.reverse();
             let mut s = format!(
                 "{} path, {} hops:\n",
-                if undirected { "undirected" } else { "dependency" },
+                if undirected {
+                    "undirected"
+                } else {
+                    "dependency"
+                },
                 chain.len() - 1
             );
-            let mut edge: Option<(RefKind, bool)> = None;
             for (id, e) in chain {
-                if let Some((k, fwd)) = edge {
+                // Each node carries the edge that leads into it.
+                if let Some((k, fwd)) = e {
                     let _ = writeln!(s, "    {} {}", if fwd { "->" } else { "<-" }, k.name());
                 }
                 let _ = writeln!(s, "  {}  {}", label(idx, id), loc(idx, id));
-                edge = e;
             }
             return s;
         }
     }
-    format!("no path between {} and {}\n", label(idx, start), label(idx, goal))
+    format!(
+        "no path between {} and {}\n",
+        label(idx, start),
+        label(idx, goal)
+    )
 }
 
 pub fn overview(idx: &Index, o: &Opts) -> String {
@@ -1446,7 +1543,10 @@ pub fn overview(idx: &Index, o: &Opts) -> String {
         idx.edges.len(),
         tests
     );
-    let ls: Vec<String> = lv.iter().map(|(l, (n, li))| format!("{l} {n} files/{li} lines")).collect();
+    let ls: Vec<String> = lv
+        .iter()
+        .map(|(l, (n, li))| format!("{l} {n} files/{li} lines"))
+        .collect();
     let _ = writeln!(s, "languages: {}", ls.join(", "));
 
     // Directories, two levels deep, with their most referenced symbols.
@@ -1454,7 +1554,11 @@ pub fn overview(idx: &Index, o: &Opts) -> String {
     for (fi, f) in idx.files.iter().enumerate() {
         let parts: Vec<&str> = f.path.split('/').collect();
         let depth = (parts.len() - 1).min(2);
-        let key = if depth == 0 { ".".to_string() } else { parts[..depth].join("/") };
+        let key = if depth == 0 {
+            ".".to_string()
+        } else {
+            parts[..depth].join("/")
+        };
         let e = dirs.entry(key).or_default();
         e.0 += 1;
         e.1 += f.lines as u64;
@@ -1482,7 +1586,11 @@ pub fn overview(idx: &Index, o: &Opts) -> String {
     }
     for (d, (n, li, mut top)) in dv {
         top.sort_unstable_by_key(|x| std::cmp::Reverse(x.0));
-        let names: Vec<String> = top.iter().take(4).map(|(_, id)| idx.sym(*id).name.to_string()).collect();
+        let names: Vec<String> = top
+            .iter()
+            .take(4)
+            .map(|(_, id)| idx.sym(*id).name.to_string())
+            .collect();
         let _ = write!(s, "  {d}/  {n} files, {li} lines");
         if !names.is_empty() {
             let _ = write!(s, "  key: {}", names.join(", "));
@@ -1495,9 +1603,12 @@ pub fn overview(idx: &Index, o: &Opts) -> String {
 
     let mut entries: Vec<u32> = Vec::new();
     for name in ["main", "Main", "__main__"] {
-        entries.extend(idx.named(name).iter().copied().filter(|&id| {
-            idx.sym(id).kind.is_callable() && !is_test(idx, id)
-        }));
+        entries.extend(
+            idx.named(name)
+                .iter()
+                .copied()
+                .filter(|&id| idx.sym(id).kind.is_callable() && !is_test(idx, id)),
+        );
     }
     if !entries.is_empty() {
         let _ = writeln!(s, "entry points:");
@@ -1540,10 +1651,14 @@ pub fn changed(idx: &Index, base: &str, o: &Opts) -> String {
             .args(args)
             .output()
             .ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).to_string())
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).to_string())
     };
     let Some(diff) = git(&["diff", "-U0", "--no-color", "--no-ext-diff", base]) else {
-        return format!("git diff against '{base}' failed (not a git repository, or unknown revision)\n");
+        return format!(
+            "git diff against '{base}' failed (not a git repository, or unknown revision)\n"
+        );
     };
     let mut hunks: Vec<(String, u32, u32)> = Vec::new();
     let mut cur = String::new();
@@ -1609,7 +1724,14 @@ pub fn changed(idx: &Index, base: &str, o: &Opts) -> String {
         if sy.kind == SymKind::File {
             let _ = writeln!(s, "  (file-level code)");
         } else {
-            let _ = writeln!(s, "  {} {}:{}  <-{}", sy.kind.name(), idx.qualified(id), sy.line, idx.in_degree(id));
+            let _ = writeln!(
+                s,
+                "  {} {}:{}  <-{}",
+                sy.kind.name(),
+                idx.qualified(id),
+                sy.line,
+                idx.in_degree(id)
+            );
         }
     }
     if !other_files.is_empty() {
@@ -1620,17 +1742,34 @@ pub fn changed(idx: &Index, base: &str, o: &Opts) -> String {
         .iter()
         .filter(|(id, _)| !is_test(idx, *id) && !touched.contains(id))
         .collect();
-    let files: FxHashSet<u32> = code.iter().map(|(id, _)| idx.file_of[*id as usize]).collect();
-    let _ = writeln!(s, "affects {} other symbols in {} files:", code.len(), files.len());
-    let mut fl: Vec<&str> = files.iter().map(|f| idx.files[*f as usize].path.as_ref()).collect();
+    let files: FxHashSet<u32> = code
+        .iter()
+        .map(|(id, _)| idx.file_of[*id as usize])
+        .collect();
+    let _ = writeln!(
+        s,
+        "affects {} other symbols in {} files:",
+        code.len(),
+        files.len()
+    );
+    let mut fl: Vec<&str> = files
+        .iter()
+        .map(|f| idx.files[*f as usize].path.as_ref())
+        .collect();
     fl.sort_unstable();
     for p in fl.iter().take(o.limit.max(40)) {
         let _ = writeln!(s, "  {p}");
     }
-    let mut tests: Vec<&(u32, usize)> = dep.iter().filter(|(id, _)| is_test_case(idx, *id)).collect();
+    let mut tests: Vec<&(u32, usize)> = dep
+        .iter()
+        .filter(|(id, _)| is_test_case(idx, *id))
+        .collect();
     tests.sort_by_key(|x| (x.1, x.0));
     if !tests.is_empty() {
-        let tf: FxHashSet<&str> = tests.iter().map(|(id, _)| idx.file(*id).path.as_ref()).collect();
+        let tf: FxHashSet<&str> = tests
+            .iter()
+            .map(|(id, _)| idx.file(*id).path.as_ref())
+            .collect();
         let mut tf: Vec<&str> = tf.into_iter().collect();
         tf.sort_unstable();
         let _ = writeln!(s, "tests to run ({} in {} files):", tests.len(), tf.len());
@@ -1663,12 +1802,22 @@ pub fn stats(idx: &Index) -> String {
         idx.edges.len(),
         idx.unresolved
     );
-    let _ = writeln!(s, "symbols: {}", kv.iter().map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(", "));
+    let _ = writeln!(
+        s,
+        "symbols: {}",
+        kv.iter()
+            .map(|(k, n)| format!("{k} {n}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
     let _ = writeln!(
         s,
         "edges: {}",
         ev.iter()
-            .map(|(k, (n, c))| format!("{k} {n} ({}% confident)", if *n > 0 { c * 100 / n } else { 0 }))
+            .map(|(k, (n, c))| format!(
+                "{k} {n} ({}% confident)",
+                if *n > 0 { c * 100 / n } else { 0 }
+            ))
             .collect::<Vec<_>>()
             .join(", ")
     );

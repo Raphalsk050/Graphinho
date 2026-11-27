@@ -48,7 +48,9 @@ fn params(query: &str) -> FxHashMap<String, String> {
         .collect()
 }
 
-/// Files (or directories, when there are too many) under `focus`, with weighted links.
+/// Files under `focus`, with weighted links. When there are too many, whole
+/// directories become single nodes: the largest ones are opened up first, until
+/// the node budget is spent.
 fn cluster_graph(idx: &Index, focus: &str, max: usize, tests: bool) -> Value {
     let focus = focus.trim_matches('/');
     let prefix = if focus.is_empty() {
@@ -62,41 +64,96 @@ fn cluster_graph(idx: &Index, focus: &str, max: usize, tests: bool) -> Value {
             file.path.starts_with(&prefix) && (tests || !file.is_test)
         })
         .collect();
+    let rel = |f: u32| -> &str { &idx.files[f as usize].path[prefix.len()..] };
     let collapse = inside.len() > max;
+
+    // Directories (relative to the focus) that are shown opened.
+    let mut open: FxHashSet<&str> = FxHashSet::default();
+    if collapse {
+        let mut total: FxHashMap<&str, usize> = FxHashMap::default();
+        let mut kids: FxHashMap<&str, FxHashSet<&str>> = FxHashMap::default();
+        for &f in &inside {
+            let r = rel(f);
+            let mut parent = "";
+            for (i, _) in r.match_indices('/') {
+                let dir = &r[..i];
+                *total.entry(dir).or_default() += 1;
+                kids.entry(parent).or_default().insert(dir);
+                parent = dir;
+            }
+            kids.entry(parent).or_default().insert(r);
+        }
+        let budget = max.min(450);
+        open.insert("");
+        let mut count = kids.get("").map(|k| k.len()).unwrap_or(0);
+        let mut heap: std::collections::BinaryHeap<(usize, &str)> = kids
+            .get("")
+            .into_iter()
+            .flatten()
+            .filter_map(|d| total.get(d).map(|n| (*n, *d)))
+            .collect();
+        while let Some((_, dir)) = heap.pop() {
+            let children = kids.get(dir).map(|k| k.len()).unwrap_or(0);
+            if count + children - 1 > budget {
+                continue;
+            }
+            open.insert(dir);
+            count += children - 1;
+            for d in kids.get(dir).into_iter().flatten() {
+                if let Some(n) = total.get(d) {
+                    heap.push((*n, *d));
+                }
+            }
+        }
+    }
+
     let mut node_of = vec![-1i32; idx.files.len()];
     let mut nodes: Vec<Value> = Vec::new();
     let mut dir_node: FxHashMap<&str, usize> = FxHashMap::default();
     let mut agg: Vec<(u64, u32)> = Vec::new();
     for &f in &inside {
         let file = &idx.files[f as usize];
-        let rest = &file.path[prefix.len()..];
-        let first = rest.split('/').next().unwrap_or(rest);
-        let is_dir = rest.contains('/');
-        if collapse && is_dir {
-            let id = *dir_node.entry(first).or_insert_with(|| {
-                nodes.push(json!({
-                    "label": format!("{first}/"),
-                    "path": format!("{prefix}{first}"),
-                    "kind": "dir",
-                    "group": first,
-                }));
-                agg.push((0, 0));
-                nodes.len() - 1
-            });
-            agg[id].0 += file.lines as u64;
-            agg[id].1 += 1;
-            node_of[f as usize] = id as i32;
+        let r = rel(f);
+        let group = match r.find('/') {
+            Some(i) => &r[..i],
+            None => ".",
+        };
+        // The node of a file is its outermost directory that is still closed.
+        let closed = if collapse {
+            r.match_indices('/')
+                .map(|(i, _)| &r[..i])
+                .find(|d| !open.contains(d))
         } else {
-            node_of[f as usize] = nodes.len() as i32;
-            nodes.push(json!({
-                "label": file.path.rsplit('/').next().unwrap_or(&file.path),
-                "path": file.path,
-                "kind": "file",
-                "lang": file.lang.name(),
-                "test": file.is_test,
-                "group": if is_dir { first } else { "." },
-            }));
-            agg.push((file.lines as u64, 1));
+            None
+        };
+        match closed {
+            Some(dir) => {
+                let id = *dir_node.entry(dir).or_insert_with(|| {
+                    nodes.push(json!({
+                        "label": format!("{}/", dir.rsplit('/').next().unwrap_or(dir)),
+                        "path": format!("{prefix}{dir}"),
+                        "kind": "dir",
+                        "group": group,
+                    }));
+                    agg.push((0, 0));
+                    nodes.len() - 1
+                });
+                agg[id].0 += file.lines as u64;
+                agg[id].1 += 1;
+                node_of[f as usize] = id as i32;
+            }
+            None => {
+                node_of[f as usize] = nodes.len() as i32;
+                nodes.push(json!({
+                    "label": file.path.rsplit('/').next().unwrap_or(&file.path),
+                    "path": file.path,
+                    "kind": "file",
+                    "lang": file.lang.name(),
+                    "test": file.is_test,
+                    "group": group,
+                }));
+                agg.push((file.lines as u64, 1));
+            }
         }
     }
     for (n, (lines, files)) in nodes.iter_mut().zip(&agg) {
@@ -113,15 +170,16 @@ fn cluster_graph(idx: &Index, focus: &str, max: usize, tests: bool) -> Value {
     }
     let mut edges: Vec<(u32, u32, u32)> =
         weights.into_iter().map(|((a, b), w)| (a, b, w)).collect();
-    edges.sort_unstable_by_key(|e| std::cmp::Reverse(e.2));
+    edges.sort_unstable_by_key(|e| (std::cmp::Reverse(e.2), e.0, e.1));
     let total = edges.len();
-    edges.truncate(40_000);
+    edges.truncate(30_000);
     json!({
         "mode": "files",
         "focus": focus,
         "nodes": nodes,
         "edges": edges.iter().map(|(a, b, w)| json!([a, b, w])).collect::<Vec<_>>(),
         "collapsed": collapse,
+        "files_total": inside.len(),
         "edges_total": total,
     })
 }

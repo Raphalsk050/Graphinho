@@ -44,7 +44,13 @@ header {
 #results div:hover, #results div.on { background: var(--hover); }
 #results b { font-weight: 600; }
 #results span { color: var(--muted); font-size: 12px; }
-#crumbs { display: flex; gap: 4px; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; flex: 1; }
+.spacer { flex: 1; }
+#crumbs {
+  position: absolute; left: 12px; top: 10px; right: 12px; z-index: 5; display: flex; gap: 5px;
+  align-items: center; overflow: hidden; white-space: nowrap; pointer-events: none;
+}
+#crumbs a, #crumbs i { pointer-events: auto; background: var(--panel); padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line); }
+#crumbs i { border: 0; background: none; padding: 0; }
 #crumbs a { color: var(--accent); cursor: pointer; text-decoration: none; }
 #crumbs i { color: var(--muted); font-style: normal; }
 .opts { display: flex; gap: 10px; align-items: center; color: var(--muted); white-space: nowrap; }
@@ -62,7 +68,7 @@ canvas.drag { cursor: grabbing; }
   background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 4px 9px;
 }
 #legend {
-  position: absolute; left: 12px; top: 10px; display: flex; flex-direction: column; gap: 3px;
+  position: absolute; left: 12px; top: 44px; display: flex; flex-direction: column; gap: 3px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px;
   max-height: 45%; overflow: auto; font-size: 12px;
 }
@@ -98,7 +104,7 @@ aside {
     <input id="q" placeholder="Search symbols, files, words…  ( / )" autocomplete="off" spellcheck="false">
     <div id="results"></div>
   </div>
-  <div id="crumbs"></div>
+  <div class="spacer"></div>
   <div class="opts">
     <label><input type="checkbox" id="tests" checked><span>tests</span></label>
     <label><span>depth</span>
@@ -110,6 +116,7 @@ aside {
 <main>
   <div id="stage">
     <canvas id="c"></canvas>
+    <div id="crumbs"></div>
     <div id="legend"></div>
     <div id="hint">scroll: zoom · drag: pan · click: details · double-click: open</div>
   </div>
@@ -143,11 +150,11 @@ function key(n) { return n.path + (n.line ? ":" + n.line : ""); }
 
 // The layout runs off the main thread; it only ever posts positions back.
 const SIM = `
-let n = 0, x, y, vx, vy, deg, src, dst, w, alpha = 0, pinned = -1, px = 0, py = 0, timer = null;
+let n = 0, x, y, vx, vy, deg, rad, src, dst, w, alpha = 0, pinned = -1, px = 0, py = 0, timer = null;
 function tick() {
   const k = Math.sqrt(n) * 14 + 60;
   // short range: exact repulsion inside a grid cell neighbourhood
-  const cell = 90, grid = new Map();
+  const cell = 130, grid = new Map();
   for (let i = 0; i < n; i++) {
     const g = ((x[i] / cell) | 0) * 73856093 ^ ((y[i] / cell) | 0) * 19349663;
     const b = grid.get(g); if (b) b.push(i); else grid.set(g, [i]);
@@ -160,7 +167,9 @@ function tick() {
         if (j <= i) continue;
         let dx = x[i] - x[j], dy = y[i] - y[j], d2 = dx * dx + dy * dy + 0.01;
         if (d2 > cell * cell) continue;
-        const f = 900 / d2; dx *= f; dy *= f;
+        // nodes that overlap are pushed apart hard, the rest only nudged
+        const d = Math.sqrt(d2), gap = rad[i] + rad[j] + 14 - d;
+        const f = 1400 / d2 + (gap > 0 ? gap * 0.35 / d : 0); dx *= f; dy *= f;
         vx[i] += dx; vy[i] += dy; vx[j] -= dx; vy[j] -= dy;
       }
     }
@@ -169,7 +178,7 @@ function tick() {
     for (let s = 0; s < S; s++) {
       const j = (Math.random() * n) | 0; if (j === i) continue;
       let dx = x[i] - x[j], dy = y[i] - y[j], d2 = dx * dx + dy * dy + 25;
-      const f = (2200 * (n / S) * 0.02) / d2;
+      const f = (110 * (n / S)) / d2;
       vx[i] += dx * f; vy[i] += dy * f;
     }
     const g = deg[i] ? 0.006 : 0.035; // unlinked nodes would otherwise drift away
@@ -178,8 +187,8 @@ function tick() {
   for (let e = 0; e < src.length; e++) {
     const a = src[e], b = dst[e];
     let dx = x[b] - x[a], dy = y[b] - y[a];
-    const d = Math.sqrt(dx * dx + dy * dy) + 0.01, rest = 46 + 3 * Math.sqrt(deg[a] + deg[b]);
-    const f = (d - rest) / d * 0.06 * w[e] / (1 + 0.12 * Math.min(deg[a], deg[b]));
+    const d = Math.sqrt(dx * dx + dy * dy) + 0.01, rest = 50 + rad[a] + rad[b] + 5 * Math.sqrt(deg[a] + deg[b]);
+    const f = (d - rest) / d * 0.05 * w[e] / (1 + 0.25 * Math.min(deg[a], deg[b]));
     dx *= f; dy *= f; vx[a] += dx; vy[a] += dy; vx[b] -= dx; vy[b] -= dy;
   }
   for (let i = 0; i < n; i++) {
@@ -204,7 +213,7 @@ onmessage = (m) => {
   const d = m.data;
   if (d.type === "init") {
     n = d.n; x = d.x; y = d.y; vx = new Float32Array(n); vy = new Float32Array(n);
-    src = d.src; dst = d.dst; w = d.w; deg = d.deg; alpha = d.alpha; pinned = -1;
+    src = d.src; dst = d.dst; w = d.w; deg = d.deg; rad = d.rad; alpha = d.alpha; pinned = -1;
   } else if (d.type === "pin") { pinned = d.i; px = d.x; py = d.y; alpha = Math.max(alpha, 0.25); }
   else if (d.type === "unpin") { pinned = -1; }
   if (!timer && n) loop();
@@ -227,12 +236,25 @@ function startLayout(alpha) {
     x[i] = Math.cos(a) * R * 0.6 + (Math.random() - 0.5) * R * 0.5;
     y[i] = Math.sin(a) * R * 0.6 + (Math.random() - 0.5) * R * 0.5;
   });
-  const m = G.edges.length, src = new Uint32Array(m), dst = new Uint32Array(m), w = new Float32Array(m);
-  G.edges.forEach((e, i) => {
+  // Dense graphs are laid out on their backbone: each node keeps only its
+  // strongest links as springs. Every link is still drawn.
+  let springs = G.edges.map((e, i) => i);
+  if (G.edges.length > n * 3) {
+    const strength = (i) => (typeof G.edges[i][2] === "number" ? G.edges[i][2] : 1);
+    const keepSet = new Set();
+    G.adj.forEach((list) => [...list].sort((a, b) => strength(b) - strength(a)).slice(0, 3).forEach((i) => keepSet.add(i)));
+    springs = [...keepSet];
+  }
+  const m = springs.length, src = new Uint32Array(m), dst = new Uint32Array(m), w = new Float32Array(m);
+  const ldeg = new Float32Array(n), rad = new Float32Array(n);
+  springs.forEach((ei, i) => {
+    const e = G.edges[ei];
     src[i] = e[0]; dst[i] = e[1];
     w[i] = typeof e[2] === "number" ? Math.min(3, 0.6 + Math.log2(1 + e[2]) * 0.5) : (e[2] === "member" ? 2.2 : 1);
-    deg[e[0]]++; deg[e[1]]++;
+    ldeg[e[0]]++; ldeg[e[1]]++;
   });
+  G.edges.forEach((e) => { deg[e[0]]++; deg[e[1]]++; });
+  G.nodes.forEach((v, i) => { rad[i] = radius(v); });
   G.x = x.slice(); G.y = y.slice(); G.deg = deg;
   worker.onmessage = (ev) => {
     G.x = ev.data.x; G.y = ev.data.y;
@@ -240,7 +262,7 @@ function startLayout(alpha) {
     needsDraw = true;
   };
   const a = known > n * 0.7 ? Math.min(alpha, 0.3) : alpha;
-  worker.postMessage({ type: "init", n, x, y, src, dst, w, deg, alpha: a });
+  worker.postMessage({ type: "init", n, x, y, src, dst, w, deg: ldeg, rad, alpha: a });
 }
 
 function radius(v) {
@@ -283,6 +305,7 @@ function legend(order, counts) {
 function resize() {
   const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
   canvas.width = Math.max(1, r.width * dpr); canvas.height = Math.max(1, r.height * dpr);
+  if (autoFit) fit(true);
   needsDraw = true;
 }
 
@@ -294,7 +317,8 @@ function fit(animate) {
     y0 = Math.min(y0, G.y[i]); y1 = Math.max(y1, G.y[i]);
   }
   const r = canvas.getBoundingClientRect(), pad = 60;
-  const k = Math.min(2.2, (r.width - pad) / (x1 - x0 + 1), (r.height - pad) / (y1 - y0 + 1));
+  if (r.width < 120 || r.height < 120) return; // not laid out yet
+  const k = Math.max(0.02, Math.min(2.2, (r.width - pad) / (x1 - x0 + 1), (r.height - pad) / (y1 - y0 + 1)));
   const tx = r.width / 2 - ((x0 + x1) / 2) * k, ty = r.height / 2 - ((y0 + y1) / 2) * k;
   const t = animate ? 1 : 0.3;
   view.k += (k - view.k) * t; view.x += (tx - view.x) * t; view.y += (ty - view.y) * t;
@@ -336,7 +360,7 @@ function draw() {
         const ax = X[a] * k + tx, ay = Y[a] * k + ty, bx = X[b] * k + tx, by = Y[b] * k + ty;
         ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
         // arrow head at the target
-        const ang = Math.atan2(by - ay, bx - ax), r = radius(N[b]) * Math.max(0.6, Math.min(1.6, k)) + 3;
+        const ang = Math.atan2(by - ay, bx - ax), r = radius(N[b]) * Math.max(0.3, Math.min(1.6, k)) + 3;
         const hx = bx - Math.cos(ang) * r, hy = by - Math.sin(ang) * r;
         ctx.moveTo(hx, hy); ctx.lineTo(hx - Math.cos(ang - 0.4) * 7, hy - Math.sin(ang - 0.4) * 7);
         ctx.moveTo(hx, hy); ctx.lineTo(hx - Math.cos(ang + 0.4) * 7, hy - Math.sin(ang + 0.4) * 7);
@@ -346,7 +370,7 @@ function draw() {
   }
 
   // nodes, batched by colour
-  const zoom = Math.max(0.6, Math.min(1.6, k));
+  const zoom = Math.max(0.3, Math.min(1.6, k));
   const buckets = new Map();
   for (let i = 0; i < N.length; i++) {
     const sx = X[i] * k + tx, sy = Y[i] * k + ty;
@@ -398,7 +422,7 @@ function draw() {
   ctx.globalAlpha = focus >= 0 ? 0.45 : 1;
   for (const i of G.rank) {
     if (shown >= budget) break;
-    if (radius(N[i]) * zoom * (N.length > 400 ? k : 1.4) < 5.5 && N.length > 60) continue;
+    if (radius(N[i]) * zoom < 4 && N.length > 300) continue; // too small on screen to be worth a label
     if (focus >= 0 && (i === focus || near.has(i))) continue;
     const before = boxes.length; place(i, false); if (boxes.length > before) shown++;
   }
@@ -408,7 +432,7 @@ function draw() {
 // ------------------------------------------------------------ interaction
 function pick(mx, my) {
   if (!G.x) return -1;
-  const zoom = Math.max(0.6, Math.min(1.6, view.k));
+  const zoom = Math.max(0.3, Math.min(1.6, view.k));
   let best = -1, bd = Infinity;
   for (let i = 0; i < G.nodes.length; i++) {
     const dx = G.x[i] * view.k + view.x - mx, dy = G.y[i] * view.k + view.y - my;
@@ -546,10 +570,10 @@ function load(state, quiet) {
     if (state.type === "ego" && !quiet) {
       const isFile = !/:\d+$/.test(state.sel);
       panel({ type: isFile ? "file" : "sym", sel: state.sel });
-      selected = G.nodes.findIndex((v) => v.root && (isFile || `${v.path}:${v.line}` === state.sel));
+      selected = isFile ? -1 : G.nodes.findIndex((v) => v.root && `${v.path}:${v.line}` === state.sel);
     }
     $("hint").textContent = g.mode === "files"
-      ? `${g.nodes.length} ${g.collapsed ? "directories/files" : "files"}, ${g.edges_total} links · double-click to open`
+      ? (g.collapsed ? `${g.files_total} files shown as ${g.nodes.length} nodes (squares are directories)` : `${g.nodes.length} files`) + `, ${g.edges_total} links · double-click to open`
       : `${g.nodes.length} symbols${g.capped ? " (capped)" : ""} · blue: outgoing, orange: incoming`;
   });
 }
